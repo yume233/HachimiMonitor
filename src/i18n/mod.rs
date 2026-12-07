@@ -56,15 +56,15 @@ fn store() -> &'static I18nStore {
 /// Look up a localized string by key, automatically falling back to `en-US` and then the key itself.
 pub fn tr(lang: &str, key: &str) -> String {
     let s = store();
-    if let Some(table) = s.tables.get(lang) {
-        if let Some(val) = table.get(key) {
-            return val.clone();
-        }
+    if let Some(table) = s.tables.get(lang)
+        && let Some(val) = table.get(key)
+    {
+        return val.clone();
     }
-    if let Some(fallback) = s.tables.get("en-US") {
-        if let Some(val) = fallback.get(key) {
-            return val.clone();
-        }
+    if let Some(fallback) = s.tables.get("en-US")
+        && let Some(val) = fallback.get(key)
+    {
+        return val.clone();
     }
     key.to_string()
 }

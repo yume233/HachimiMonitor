@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a crash, rendering glitch, sensor issue, or unexpected behavior
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Launch HachimiMonitor
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Windows Version / Build: (e.g., Windows 11 24H2 Build 26100)
+        - HachimiMonitor Version:
+        - CPU / GPU:
+        - Taskbar Position / Scale: (e.g., Bottom / Top, 125% DPI)
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or Logs
+      description: Optional screenshots, config.toml snippet, or error output.

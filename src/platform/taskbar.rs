@@ -22,9 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST,
     IsWindowVisible, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowLongW, SetWindowPos,
-    WS_BORDER, WS_CAPTION,
-    WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME,
+    WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::PCWSTR;
 
@@ -39,11 +38,7 @@ pub fn find_window_by_title(title: &str) -> Option<HWND> {
     unsafe {
         let wide = to_wide(title);
         let hwnd = FindWindowW(None, PCWSTR(wide.as_ptr())).ok()?;
-        if hwnd.0.is_null() {
-            None
-        } else {
-            Some(hwnd)
-        }
+        if hwnd.0.is_null() { None } else { Some(hwnd) }
     }
 }
 
@@ -152,8 +147,7 @@ pub fn configure_popover_window_style(hwnd: HWND) {
 /// Returns `true` if Windows taskbar is currently using Light theme.
 pub fn is_system_taskbar_light() -> bool {
     unsafe {
-        let subkey =
-            to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let subkey = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
         let val_name = to_wide("SystemUsesLightTheme");
         let mut hkey = Default::default();
         if RegOpenKeyExW(
@@ -222,10 +216,10 @@ pub fn get_taskbar_hwnd_raw() -> Option<isize> {
 
 pub fn is_fullscreen_app_active() -> bool {
     unsafe {
-        if let Ok(state) = SHQueryUserNotificationState() {
-            if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
-                return true;
-            }
+        if let Ok(state) = SHQueryUserNotificationState()
+            && (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)
+        {
+            return true;
         }
 
         let fg = GetForegroundWindow();
@@ -318,10 +312,10 @@ pub fn is_taskbar_autohide_collapsed(tray_rect: &RECT) -> bool {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if GetMonitorInfoW(monitor, &mut mi).as_bool() {
-                if tray_rect.top >= mi.rcMonitor.bottom - 4 {
-                    return true;
-                }
+            if GetMonitorInfoW(monitor, &mut mi).as_bool()
+                && tray_rect.top >= mi.rcMonitor.bottom - 4
+            {
+                return true;
             }
         }
         false

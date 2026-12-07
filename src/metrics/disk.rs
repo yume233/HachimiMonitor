@@ -58,18 +58,18 @@ impl DiskCollector {
             }
             let mut rval = PDH_FMT_COUNTERVALUE::default();
             let mut wval = PDH_FMT_COUNTERVALUE::default();
-            let read_bps =
-                if PdhGetFormattedCounterValue(rc, PDH_FMT_DOUBLE, None, &mut rval) == 0 {
-                    rval.Anonymous.doubleValue.max(0.0)
-                } else {
-                    0.0
-                };
-            let write_bps =
-                if PdhGetFormattedCounterValue(wc, PDH_FMT_DOUBLE, None, &mut wval) == 0 {
-                    wval.Anonymous.doubleValue.max(0.0)
-                } else {
-                    0.0
-                };
+            let read_bps = if PdhGetFormattedCounterValue(rc, PDH_FMT_DOUBLE, None, &mut rval) == 0
+            {
+                rval.Anonymous.doubleValue.max(0.0)
+            } else {
+                0.0
+            };
+            let write_bps = if PdhGetFormattedCounterValue(wc, PDH_FMT_DOUBLE, None, &mut wval) == 0
+            {
+                wval.Anonymous.doubleValue.max(0.0)
+            } else {
+                0.0
+            };
             (read_bps, write_bps)
         }
     }

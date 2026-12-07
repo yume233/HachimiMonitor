@@ -44,13 +44,13 @@ pub fn list_installed_fonts() -> Vec<String> {
     unsafe {
         let hdc = GetDC(None);
         if !hdc.0.is_null() {
-            let mut lf = LOGFONTW {
+            let lf = LOGFONTW {
                 lfCharSet: DEFAULT_CHARSET,
                 ..Default::default()
             };
             let _ = EnumFontFamiliesExW(
                 hdc,
-                &mut lf,
+                &lf,
                 Some(enum_font_proc),
                 LPARAM(&mut set as *mut BTreeSet<String> as isize),
                 0,

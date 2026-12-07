@@ -208,38 +208,38 @@ pub fn collect_top_processes(limit: usize) -> Vec<ProcessInfo> {
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
                 let pid = entry.th32ProcessID;
-                if pid > 4 {
-                    if let Ok(proc_handle) = OpenProcess(
+                if pid > 4
+                    && let Ok(proc_handle) = OpenProcess(
                         PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
                         false,
                         pid,
-                    ) {
-                        let mut pmc = PROCESS_MEMORY_COUNTERS {
-                            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-                            ..Default::default()
-                        };
-                        if GetProcessMemoryInfo(
-                            proc_handle,
-                            &mut pmc,
-                            size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-                        )
-                        .is_ok()
-                        {
-                            let len = entry
-                                .szExeFile
-                                .iter()
-                                .position(|&c| c == 0)
-                                .unwrap_or(entry.szExeFile.len());
-                            let name = OsString::from_wide(&entry.szExeFile[..len])
-                                .to_string_lossy()
-                                .into_owned();
-                            let mem_mb = pmc.WorkingSetSize as f32 / (1024.0 * 1024.0);
-                            if mem_mb >= 10.0 {
-                                list.push(ProcessInfo { pid, name, mem_mb });
-                            }
+                    )
+                {
+                    let mut pmc = PROCESS_MEMORY_COUNTERS {
+                        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                        ..Default::default()
+                    };
+                    if GetProcessMemoryInfo(
+                        proc_handle,
+                        &mut pmc,
+                        size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+                    )
+                    .is_ok()
+                    {
+                        let len = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name = OsString::from_wide(&entry.szExeFile[..len])
+                            .to_string_lossy()
+                            .into_owned();
+                        let mem_mb = pmc.WorkingSetSize as f32 / (1024.0 * 1024.0);
+                        if mem_mb >= 10.0 {
+                            list.push(ProcessInfo { pid, name, mem_mb });
                         }
-                        let _ = CloseHandle(proc_handle);
                     }
+                    let _ = CloseHandle(proc_handle);
                 }
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;

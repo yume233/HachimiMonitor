@@ -60,14 +60,17 @@ impl NvmlBackend {
                 .or_else(|_| Library::new(r"C:\Windows\System32\nvml.dll"))
                 .ok()?;
 
-            let init_fn: Symbol<unsafe extern "C" fn() -> NvmlReturn> =
-                lib.get(b"nvmlInit_v2\0").or_else(|_| lib.get(b"nvmlInit\0")).ok()?;
+            let init_fn: Symbol<unsafe extern "C" fn() -> NvmlReturn> = lib
+                .get(b"nvmlInit_v2\0")
+                .or_else(|_| lib.get(b"nvmlInit\0"))
+                .ok()?;
             if init_fn() != NVML_SUCCESS {
                 return None;
             }
 
-            let shutdown_fn: unsafe extern "C" fn() -> NvmlReturn =
-                *lib.get::<unsafe extern "C" fn() -> NvmlReturn>(b"nvmlShutdown\0").ok()?;
+            let shutdown_fn: unsafe extern "C" fn() -> NvmlReturn = *lib
+                .get::<unsafe extern "C" fn() -> NvmlReturn>(b"nvmlShutdown\0")
+                .ok()?;
 
             let get_count: Symbol<unsafe extern "C" fn(*mut c_uint) -> NvmlReturn> =
                 lib.get(b"nvmlDeviceGetCount_v2\0").ok()?;
@@ -86,8 +89,8 @@ impl NvmlBackend {
             }
 
             let mut name_buf = [0i8; 96];
-            let name = if let Ok(get_name) = lib
-                .get::<unsafe extern "C" fn(NvmlDevice, *mut c_char, c_uint) -> NvmlReturn>(
+            let name = if let Ok(get_name) =
+                lib.get::<unsafe extern "C" fn(NvmlDevice, *mut c_char, c_uint) -> NvmlReturn>(
                     b"nvmlDeviceGetName\0",
                 ) {
                 if get_name(device, name_buf.as_mut_ptr(), name_buf.len() as c_uint) == NVML_SUCCESS

@@ -19,7 +19,7 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -35,8 +35,14 @@ jobs:
           Write-Host "Using fxc.exe from $($fxc.DirectoryName)"
           "$($fxc.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Run unit tests
-        run: cargo test --verbose
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --verbose
 
       - name: Check release compilation
-        run: cargo check --release
+        run: cargo check --workspace --release

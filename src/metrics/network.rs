@@ -76,7 +76,7 @@ impl NetworkCollector {
         self.last_sample = Some(now);
 
         // Guard against sleep/hibernate resume spikes
-        let valid_dt = dt >= 0.05 && dt <= 10.0;
+        let valid_dt = (0.05..=10.0).contains(&dt);
 
         let mut up_delta_total: u64 = 0;
         let mut down_delta_total: u64 = 0;
@@ -145,13 +145,14 @@ impl NetworkCollector {
                     }
                 }
 
-                if let Some(&(prev_in, prev_out)) = self.prev_bytes.get(&luid) {
-                    if valid_dt && include {
-                        down_delta_total =
-                            down_delta_total.saturating_add(in_octets.saturating_sub(prev_in));
-                        up_delta_total =
-                            up_delta_total.saturating_add(out_octets.saturating_sub(prev_out));
-                    }
+                if let Some(&(prev_in, prev_out)) = self.prev_bytes.get(&luid)
+                    && valid_dt
+                    && include
+                {
+                    down_delta_total =
+                        down_delta_total.saturating_add(in_octets.saturating_sub(prev_in));
+                    up_delta_total =
+                        up_delta_total.saturating_add(out_octets.saturating_sub(prev_out));
                 }
                 self.prev_bytes.insert(luid, (in_octets, out_octets));
             }
@@ -202,6 +203,8 @@ mod tests {
         assert!(!is_virtual_or_filter_adapter(
             "Realtek PCIe 2.5GbE Family Controller"
         ));
-        assert!(!is_virtual_or_filter_adapter("Intel(R) Wi-Fi 6E AX211 160MHz"));
+        assert!(!is_virtual_or_filter_adapter(
+            "Intel(R) Wi-Fi 6E AX211 160MHz"
+        ));
     }
 }
