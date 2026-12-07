@@ -12,12 +12,17 @@ use windows::core::PCWSTR;
 
 const PAWNIO_SETUP_EXE: &[u8] = include_bytes!("../../assets/pawnio/PawnIO_setup.exe");
 const RYZEN_SMU_BLOB: &[u8] = include_bytes!("../../assets/pawnio/RyzenSMU.bin");
+const AMD_FAMILY17_BLOB: &[u8] = include_bytes!("../../assets/pawnio/AMDFamily17.bin");
 const INTEL_MSR_BLOB: &[u8] = include_bytes!("../../assets/pawnio/IntelMSR.bin");
 
 const AMD_THM_TCON_CUR_TMP: u64 = 0x0005_9800;
+const AMD_MSR_RAPL_POWER_UNIT: u64 = 0xC001_0299;
+const AMD_MSR_PKG_ENERGY_STAT: u64 = 0xC001_029B;
 const INTEL_MSR_TEMP_TARGET: u64 = 0x01A2;
 const INTEL_MSR_PKG_THERM_STATUS: u64 = 0x01B1;
 const INTEL_MSR_CORE_THERM_STATUS: u64 = 0x019C;
+const INTEL_MSR_RAPL_POWER_UNIT: u64 = 0x0606;
+const INTEL_MSR_PKG_ENERGY_STAT: u64 = 0x0611;
 
 type HResult = i32;
 type PawnHandle = *mut c_void;
@@ -111,10 +116,10 @@ fn detect_cpu_vendor() -> CpuVendor {
 
 fn candidate_dll_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            paths.push(dir.join("PawnIOLib.dll"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        paths.push(dir.join("PawnIOLib.dll"));
     }
     if let Ok(pf) = std::env::var("ProgramFiles") {
         paths.push(PathBuf::from(pf).join("PawnIO").join("PawnIOLib.dll"));
@@ -128,8 +133,13 @@ fn candidate_dll_paths() -> Vec<PathBuf> {
 pub struct PawnIoBackend {
     _lib: Library,
     handle: PawnHandle,
+    /// Optional second handle for AMD Family 17h/19h/1Ah RAPL MSR access.
+    amd_msr_handle: PawnHandle,
     vendor: CpuVendor,
     intel_tj_max: f32,
+    rapl_energy_unit_j: Option<f64>,
+    last_energy_raw: Option<(u32, Instant)>,
+    last_power_w: Option<f32>,
     execute_fn: FnExecute,
     close_fn: FnClose,
 }
@@ -154,12 +164,8 @@ impl PawnIoBackend {
         let lib = loaded_lib.ok_or("not_installed")?;
 
         unsafe {
-            let open_fn: FnOpen = *lib
-                .get::<FnOpen>(b"pawnio_open\0")
-                .map_err(|_| "bad_dll")?;
-            let load_fn: FnLoad = *lib
-                .get::<FnLoad>(b"pawnio_load\0")
-                .map_err(|_| "bad_dll")?;
+            let open_fn: FnOpen = *lib.get::<FnOpen>(b"pawnio_open\0").map_err(|_| "bad_dll")?;
+            let load_fn: FnLoad = *lib.get::<FnLoad>(b"pawnio_load\0").map_err(|_| "bad_dll")?;
             let execute_fn: FnExecute = *lib
                 .get::<FnExecute>(b"pawnio_execute\0")
                 .map_err(|_| "bad_dll")?;
@@ -184,21 +190,57 @@ impl PawnIoBackend {
                 return Err("load_failed");
             }
 
+            let mut amd_msr_handle: PawnHandle = std::ptr::null_mut();
+            if vendor == CpuVendor::Amd {
+                let mut h2: PawnHandle = std::ptr::null_mut();
+                if open_fn(&mut h2) >= 0 && !h2.is_null() {
+                    if load_fn(h2, AMD_FAMILY17_BLOB.as_ptr(), AMD_FAMILY17_BLOB.len()) >= 0 {
+                        amd_msr_handle = h2;
+                    } else {
+                        let _ = close_fn(h2);
+                    }
+                }
+            }
+
             let mut backend = Self {
                 _lib: lib,
                 handle,
+                amd_msr_handle,
                 vendor,
                 intel_tj_max: 100.0,
+                rapl_energy_unit_j: None,
+                last_energy_raw: None,
+                last_power_w: None,
                 execute_fn,
                 close_fn,
             };
 
-            if vendor == CpuVendor::Intel {
-                if let Some(raw) = backend.exec_one("ioctl_read_msr", INTEL_MSR_TEMP_TARGET) {
-                    let tj = ((raw >> 16) & 0xFF) as f32;
-                    if (60.0..=125.0).contains(&tj) {
-                        backend.intel_tj_max = tj;
-                    }
+            if vendor == CpuVendor::Intel
+                && let Some(raw) =
+                    backend.exec_one_on(backend.handle, "ioctl_read_msr", INTEL_MSR_TEMP_TARGET)
+            {
+                let tj = ((raw >> 16) & 0xFF) as f32;
+                if (60.0..=125.0).contains(&tj) {
+                    backend.intel_tj_max = tj;
+                }
+            }
+
+            // Initialize RAPL energy unit (Joules per LSB) for CPU Package Power
+            let unit_raw = match vendor {
+                CpuVendor::Amd if !backend.amd_msr_handle.is_null() => backend.exec_one_on(
+                    backend.amd_msr_handle,
+                    "ioctl_read_msr",
+                    AMD_MSR_RAPL_POWER_UNIT,
+                ),
+                CpuVendor::Intel => {
+                    backend.exec_one_on(backend.handle, "ioctl_read_msr", INTEL_MSR_RAPL_POWER_UNIT)
+                }
+                _ => None,
+            };
+            if let Some(raw) = unit_raw {
+                let esu = ((raw >> 8) & 0x1F) as i32;
+                if (1..=31).contains(&esu) {
+                    backend.rapl_energy_unit_j = Some(0.5_f64.powi(esu));
                 }
             }
 
@@ -207,13 +249,20 @@ impl PawnIoBackend {
     }
 
     fn exec_one(&self, fn_name: &str, arg: u64) -> Option<u64> {
+        self.exec_one_on(self.handle, fn_name, arg)
+    }
+
+    fn exec_one_on(&self, handle: PawnHandle, fn_name: &str, arg: u64) -> Option<u64> {
+        if handle.is_null() {
+            return None;
+        }
         let cname = CString::new(fn_name).ok()?;
         let input = [arg];
         let mut output = [0u64; 1];
         let mut ret_size: usize = 0;
         let hr = unsafe {
             (self.execute_fn)(
-                self.handle,
+                handle,
                 cname.as_ptr(),
                 input.as_ptr(),
                 input.len(),
@@ -258,10 +307,45 @@ impl PawnIoBackend {
             CpuVendor::Other => None,
         }
     }
+    pub fn sample_cpu_power_w(&mut self) -> Option<f32> {
+        let unit_j = self.rapl_energy_unit_j?;
+        let raw = match self.vendor {
+            CpuVendor::Amd if !self.amd_msr_handle.is_null() => self.exec_one_on(
+                self.amd_msr_handle,
+                "ioctl_read_msr",
+                AMD_MSR_PKG_ENERGY_STAT,
+            )?,
+            CpuVendor::Intel => {
+                self.exec_one_on(self.handle, "ioctl_read_msr", INTEL_MSR_PKG_ENERGY_STAT)?
+            }
+            _ => return None,
+        };
+        let cur = (raw & 0xFFFF_FFFF) as u32;
+        let now = Instant::now();
+        if let Some((prev, prev_t)) = self.last_energy_raw {
+            let dt = now.duration_since(prev_t).as_secs_f64();
+            if dt >= 0.15 {
+                let delta = cur.wrapping_sub(prev) as f64;
+                let watts = (delta * unit_j / dt) as f32;
+                self.last_energy_raw = Some((cur, now));
+                if watts.is_finite() && (0.5..=600.0).contains(&watts) {
+                    self.last_power_w = Some(watts);
+                }
+            }
+        } else {
+            self.last_energy_raw = Some((cur, now));
+        }
+        self.last_power_w
+    }
 }
 
 impl Drop for PawnIoBackend {
     fn drop(&mut self) {
+        if !self.amd_msr_handle.is_null() {
+            unsafe {
+                let _ = (self.close_fn)(self.amd_msr_handle);
+            }
+        }
         if !self.handle.is_null() {
             unsafe {
                 let _ = (self.close_fn)(self.handle);
@@ -310,8 +394,15 @@ impl CpuTempCollector {
         }
 
         match self.pawnio.as_ref().and_then(|p| p.sample_cpu_temp()) {
-            Some(t) => (Some((t + offset_c as f32).clamp(0.0, 125.0)), "PawnIO".to_string()),
+            Some(t) => (
+                Some((t + offset_c as f32).clamp(0.0, 125.0)),
+                "PawnIO".to_string(),
+            ),
             None => (None, self.last_err.to_string()),
         }
+    }
+
+    pub fn sample_power_w(&mut self) -> Option<f32> {
+        self.pawnio.as_mut().and_then(|p| p.sample_cpu_power_w())
     }
 }

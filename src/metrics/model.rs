@@ -16,6 +16,7 @@ pub struct MetricsSnapshot {
     pub cpu_freq_ghz: Option<f32>,
     pub cpu_temp_c: Option<f32>,
     pub cpu_temp_source: String,
+    pub cpu_power_w: Option<f32>,
 
     pub ram_usage_pct: f32,
     pub ram_used_gb: f32,
@@ -84,7 +85,10 @@ impl MetricsSnapshot {
         };
 
         match kind {
-            MetricKind::CpuUsage | MetricKind::RamUsage | MetricKind::GpuUsage | MetricKind::GpuMem => {
+            MetricKind::CpuUsage
+            | MetricKind::RamUsage
+            | MetricKind::GpuUsage
+            | MetricKind::GpuMem => {
                 let Some(v) = self.raw_value(kind) else {
                     return 0.0;
                 };
@@ -192,6 +196,12 @@ impl MetricsSnapshot {
 pub struct RingSeries {
     buf: VecDeque<f32>,
     cap: usize,
+}
+
+impl Default for RingSeries {
+    fn default() -> Self {
+        Self::new(HISTORY_CAPACITY)
+    }
 }
 
 impl RingSeries {
@@ -351,8 +361,10 @@ mod tests {
 
     #[test]
     fn heat_ratio_scales_with_negotiated_nic_speed() {
-        let mut snap = MetricsSnapshot::default();
-        snap.net_link_rx_bps = 1_000_000_000; // 1 Gbps
+        let mut snap = MetricsSnapshot {
+            net_link_rx_bps: 1_000_000_000, // 1 Gbps
+            ..Default::default()
+        };
         let item = MetricItemConfig {
             kind: MetricKind::NetDown,
             enabled: true,
