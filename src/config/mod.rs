@@ -1,5 +1,7 @@
+use crate::plugins::manifest::PluginPermission;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -118,6 +120,14 @@ pub enum NetworkUnit {
     BitsPerSec,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PluginUserRecord {
+    pub enabled: bool,
+    pub granted_permissions: Vec<PluginPermission>,
+    pub disabled_bar_metrics: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -140,6 +150,7 @@ pub struct AppConfig {
     pub smooth_animation: bool,
     pub cpu_temp_offset_c: i32,
     pub language: String,
+    pub plugins: BTreeMap<String, PluginUserRecord>,
 }
 
 impl Default for AppConfig {
@@ -237,17 +248,34 @@ impl Default for AppConfig {
             smooth_animation: true,
             cpu_temp_offset_c: 0,
             language: "zh-CN".to_string(),
+            plugins: BTreeMap::new(),
         }
     }
 }
 
 impl AppConfig {
+    pub fn app_root_dir() -> PathBuf {
+        if let Some(proj) = ProjectDirs::from("com", "HachimiMonitor", "HachimiMonitor") {
+            proj.config_dir().to_path_buf()
+        } else {
+            PathBuf::from(".")
+        }
+    }
+
     pub fn config_path() -> PathBuf {
         if let Some(proj) = ProjectDirs::from("com", "HachimiMonitor", "HachimiMonitor") {
             proj.config_dir().join("config.toml")
         } else {
             PathBuf::from("hachimi_monitor_config.toml")
         }
+    }
+
+    pub fn plugins_dir() -> PathBuf {
+        Self::app_root_dir().join("plugins")
+    }
+
+    pub fn plugin_data_dir(plugin_id: &str) -> PathBuf {
+        Self::app_root_dir().join("plugin_data").join(plugin_id)
     }
 
     pub fn load() -> Self {
@@ -376,16 +404,7 @@ pub fn set_auto_start(enable: bool) -> Result<(), String> {
         let tr = format!("\"{}\"", exe.display());
         let out = Command::new("schtasks")
             .args([
-                "/Create",
-                "/F",
-                "/TN",
-                TASK_NAME,
-                "/TR",
-                &tr,
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "HIGHEST",
+                "/Create", "/F", "/TN", TASK_NAME, "/TR", &tr, "/SC", "ONLOGON", "/RL", "HIGHEST",
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()

@@ -12,6 +12,7 @@ use crate::metrics::gpu::GpuCollector;
 use crate::metrics::model::{MetricsHistory, MetricsSnapshot};
 use crate::metrics::network::NetworkCollector;
 use crate::metrics::pawnio::CpuTempCollector;
+use crate::plugins::PluginHost;
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,7 @@ pub struct SharedMetrics {
 pub fn spawn_collector_thread(
     config: Arc<RwLock<AppConfig>>,
     metrics: Arc<RwLock<SharedMetrics>>,
+    plugin_host: Arc<PluginHost>,
     popover_open: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     on_update: impl Fn() + Send + 'static,
@@ -78,6 +80,7 @@ pub fn spawn_collector_thread(
                     None
                 };
                 let (cpu_temp_c, cpu_temp_source) = cpu_temp_col.sample(cpu_temp_offset);
+                let cpu_power_w = cpu_temp_col.sample_power_w();
                 let (ram_usage_pct, ram_used_gb, ram_total_gb) = cpu_mem.sample_memory();
 
                 let gpu_sample = if need_gpu {
@@ -88,11 +91,8 @@ pub fn spawn_collector_thread(
 
                 let net_sample = Some(net.sample(net_adapter.as_deref()));
 
-                let (disk_read_bps, disk_write_bps) = if need_disk {
-                    disk.sample()
-                } else {
-                    (0.0, 0.0)
-                };
+                let (disk_read_bps, disk_write_bps) =
+                    if need_disk { disk.sample() } else { (0.0, 0.0) };
 
                 let top_processes = if show_procs {
                     collect_top_processes(5)
@@ -105,6 +105,7 @@ pub fn spawn_collector_thread(
                     cpu_freq_ghz,
                     cpu_temp_c,
                     cpu_temp_source,
+                    cpu_power_w,
                     ram_usage_pct,
                     ram_used_gb,
                     ram_total_gb,
@@ -128,13 +129,16 @@ pub fn spawn_collector_thread(
                         .as_ref()
                         .map(|n| n.total_recv_bytes)
                         .unwrap_or(0),
-                    available_adapters: net_sample
-                        .map(|n| n.adapters)
-                        .unwrap_or_default(),
+                    available_adapters: net_sample.map(|n| n.adapters).unwrap_or_default(),
                     disk_read_bps,
                     disk_write_bps,
                     top_processes,
                 };
+
+                {
+                    let cfg_clone = config.read().clone();
+                    let _ = plugin_host.poll_due_plugins(&cfg_clone, &snapshot);
+                }
 
                 {
                     let mut guard = metrics.write();
@@ -157,6 +161,7 @@ pub fn spawn_collector_thread(
                     }
                 }
             }
+            plugin_host.shutdown_all();
         })
         .expect("failed to spawn collector thread");
 }
@@ -186,4 +191,3 @@ mod tests {
         assert!(!gpu.name.is_empty());
     }
 }
-

@@ -898,6 +898,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu-power"
+version = "0.1.0"
+dependencies = [
+ "hachimi-plugin-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2000,13 +2008,23 @@ dependencies = [
  "directories",
  "embed-resource",
  "gpui",
+ "hachimi-plugin-sdk",
  "libloading",
  "parking_lot",
  "serde",
+ "serde_json",
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
  "windows",
+]
+
+[[package]]
+name = "hachimi-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

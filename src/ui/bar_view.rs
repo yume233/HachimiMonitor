@@ -1,6 +1,7 @@
 use crate::config::{AnchorMode, AppConfig, LayoutMode, MetricItemConfig, MetricKind};
 use crate::metrics::SharedMetrics;
 use crate::metrics::model::MetricsSnapshot;
+use crate::plugins::{PluginHost, ResolvedBarMetric};
 use crate::ui::theme::{Palette, heat_ramp_color, resolve_palette};
 use gpui::{Context, FontWeight, MouseButton, Window, div, prelude::*, px};
 use parking_lot::RwLock;
@@ -18,6 +19,7 @@ pub enum BarAction {
 pub struct BarView {
     pub config: Arc<RwLock<AppConfig>>,
     pub metrics: Arc<RwLock<SharedMetrics>>,
+    pub plugin_host: Arc<PluginHost>,
     pub on_action: Arc<dyn Fn(BarAction) + Send + Sync>,
     anim_from: MetricsSnapshot,
     anim_to: MetricsSnapshot,
@@ -29,12 +31,14 @@ impl BarView {
     pub fn new(
         config: Arc<RwLock<AppConfig>>,
         metrics: Arc<RwLock<SharedMetrics>>,
+        plugin_host: Arc<PluginHost>,
         on_action: Arc<dyn Fn(BarAction) + Send + Sync>,
     ) -> Self {
         let initial = metrics.read().snapshot.clone();
         Self {
             config,
             metrics,
+            plugin_host,
             on_action,
             anim_from: initial.clone(),
             anim_to: initial,
@@ -76,8 +80,8 @@ impl BarView {
             self.last_seq = latest_seq;
         }
 
-        let raw_t = (self.anim_start.elapsed().as_secs_f32() / ANIM_DURATION.as_secs_f32())
-            .clamp(0.0, 1.0);
+        let raw_t =
+            (self.anim_start.elapsed().as_secs_f32() / ANIM_DURATION.as_secs_f32()).clamp(0.0, 1.0);
         let eased = Self::ease_out_quart(raw_t);
         let display = self.anim_from.lerp(&self.anim_to, eased);
         (display, raw_t < 1.0)
@@ -95,44 +99,104 @@ fn cell_estimated_width(kind: MetricKind, scale: f32) -> f32 {
     base * scale
 }
 
+fn plugin_cell_estimated_width(m: &ResolvedBarMetric, scale: f32) -> f32 {
+    let chars = (m.metric.label.chars().count() + m.metric.value.chars().count() + 1) as f32;
+    (chars * 7.6 + 10.0).clamp(58.0, 140.0) * scale
+}
+
 /// Computes desired logical (width, height) in DIPs for the taskbar overlay.
-pub fn desired_bar_logical_size(cfg: &AppConfig) -> (f32, f32) {
+pub fn desired_bar_logical_size(
+    cfg: &AppConfig,
+    plugin_metrics: &[ResolvedBarMetric],
+) -> (f32, f32) {
     let enabled = cfg.enabled_metrics();
-    if enabled.is_empty() {
+    let mut cell_widths: Vec<f32> = Vec::with_capacity(enabled.len() + plugin_metrics.len());
+    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+    for m in &enabled {
+        cell_widths.push(cell_estimated_width(m.kind, scale));
+    }
+    for pm in plugin_metrics {
+        cell_widths.push(plugin_cell_estimated_width(pm, scale));
+    }
+
+    if cell_widths.is_empty() {
         return (130.0, 36.0);
     }
-    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
     let col_gap = 10.0 * scale;
     let horiz_pad = 24.0 * scale;
 
     match cfg.layout_mode {
         LayoutMode::DualRow => {
             let mut total_w = horiz_pad;
-            for (idx, chunk) in enabled.chunks(2).enumerate() {
+            for (idx, chunk) in cell_widths.chunks(2).enumerate() {
                 if idx > 0 {
                     total_w += col_gap;
                 }
-                let col_w = chunk
-                    .iter()
-                    .map(|m| cell_estimated_width(m.kind, scale))
-                    .fold(0.0f32, f32::max);
+                let col_w = chunk.iter().copied().fold(0.0f32, f32::max);
                 total_w += col_w;
             }
             let h = (38.0 * scale).clamp(32.0, 46.0);
-            (total_w.clamp(84.0, 860.0), h)
+            (total_w.clamp(84.0, 980.0), h)
         }
         LayoutMode::SingleRow => {
             let mut total_w = horiz_pad;
-            for (idx, item) in enabled.iter().enumerate() {
+            for (idx, w) in cell_widths.iter().enumerate() {
                 if idx > 0 {
                     total_w += col_gap;
                 }
-                total_w += cell_estimated_width(item.kind, scale);
+                total_w += *w;
             }
             let h = (32.0 * scale).clamp(26.0, 42.0);
-            (total_w.clamp(84.0, 1080.0), h)
+            (total_w.clamp(84.0, 1200.0), h)
         }
     }
+}
+
+enum BarCellSpec {
+    Builtin(MetricItemConfig),
+    Plugin(ResolvedBarMetric),
+}
+
+fn render_plugin_cell(
+    pm: &ResolvedBarMetric,
+    cfg: &AppConfig,
+    palette: &Palette,
+) -> impl IntoElement {
+    let heat = pm.metric.heat.clamp(0.0, 1.0);
+    let val_color = heat_ramp_color(palette, heat);
+    let lbl_color = if heat > 0.55 {
+        heat_ramp_color(palette, (heat - 0.35).clamp(0.0, 1.0))
+    } else {
+        palette.label_text
+    };
+    let font_sz = px(cfg.font_size);
+    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .gap(px(4.0 * scale))
+        .text_size(font_sz)
+        .line_height(px(cfg.font_size * 1.2))
+        .font_family(cfg.font_family.clone())
+        .whitespace_nowrap()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(lbl_color)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(pm.metric.label.clone()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .min_w(px(26.0 * scale))
+                .text_color(val_color)
+                .font_weight(FontWeight::MEDIUM)
+                .child(pm.metric.value.clone()),
+        )
 }
 
 fn render_metric_cell(
@@ -201,7 +265,16 @@ impl Render for BarView {
         // Taskbar monitor text always follows the actual Windows taskbar theme,
         // never turning dark-on-dark when the user switches the app UI to Light mode.
         let palette = resolve_palette(crate::config::ThemeMode::System, cfg.bg_opacity);
-        let enabled: Vec<MetricItemConfig> = cfg.enabled_metrics().into_iter().cloned().collect();
+        let plugin_metrics = self.plugin_host.ui_snapshot().active_bar_metrics;
+        let mut cells: Vec<BarCellSpec> = cfg
+            .enabled_metrics()
+            .into_iter()
+            .cloned()
+            .map(BarCellSpec::Builtin)
+            .collect();
+        for pm in plugin_metrics {
+            cells.push(BarCellSpec::Plugin(pm));
+        }
         let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
 
         let on_action_left = self.on_action.clone();
@@ -226,7 +299,7 @@ impl Render for BarView {
             AnchorMode::Floating { .. } => root.justify_center().px(px(8.0 * scale)),
         };
 
-        if enabled.is_empty() {
+        if cells.is_empty() {
             return root.child(
                 div()
                     .text_size(px(cfg.font_size))
@@ -238,18 +311,32 @@ impl Render for BarView {
         match cfg.layout_mode {
             LayoutMode::DualRow => {
                 root = root.gap(px(10.0 * scale));
-                for chunk in enabled.chunks(2) {
+                for chunk in cells.chunks(2) {
                     let mut col = div().flex().flex_col().justify_center().gap(px(1.5));
                     for item in chunk {
-                        col = col.child(render_metric_cell(item, &snap, &cfg, &palette));
+                        match item {
+                            BarCellSpec::Builtin(b) => {
+                                col = col.child(render_metric_cell(b, &snap, &cfg, &palette));
+                            }
+                            BarCellSpec::Plugin(p) => {
+                                col = col.child(render_plugin_cell(p, &cfg, &palette));
+                            }
+                        }
                     }
                     root = root.child(col);
                 }
             }
             LayoutMode::SingleRow => {
                 root = root.gap(px(10.0 * scale));
-                for item in &enabled {
-                    root = root.child(render_metric_cell(item, &snap, &cfg, &palette));
+                for item in &cells {
+                    match item {
+                        BarCellSpec::Builtin(b) => {
+                            root = root.child(render_metric_cell(b, &snap, &cfg, &palette));
+                        }
+                        BarCellSpec::Plugin(p) => {
+                            root = root.child(render_plugin_cell(p, &cfg, &palette));
+                        }
+                    }
                 }
             }
         }

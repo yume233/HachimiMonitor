@@ -1,0 +1,192 @@
+# HachimiMonitor 插件开发与安全规范
+
+HachimiMonitor 采用 **进程外隔离 + 降权受限令牌 + 声明式权限模型** 的插件架构。插件可以为任务栏增加自定义监控项、向弹出气泡页添加卡片，并在「设置 → 插件」中打开独立配置窗口。
+
+---
+
+## 安全模型
+
+由于 `HachimiMonitor.exe` 默认以管理员权限运行（用于访问 PawnIO 硬件驱动），插件系统严格遵循最小权限原则：
+
+1. **进程外隔离**：插件不以 DLL 形式注入主进程，而是以独立子进程通过 `stdin` / `stdout` 的 NDJSON（每行一条 JSON）通信，插件崩溃或超时不会影响主程序。
+2. **强制降权启动**：启动插件时，宿主从桌面 Shell 克隆普通用户令牌并经 `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` 剥离特权后再启动子进程，**插件绝不继承管理员权限**。
+3. **Windows Job Object 资源限制**：
+   - `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：宿主退出或插件禁用时自动清理整棵进程树。
+   - `JOB_OBJECT_LIMIT_PROCESS_MEMORY`：单进程默认上限 128 MB（最大 256 MB）。
+   - `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`：未授权 `process_spawn` 时严格限制为 `1`，授权后限制为 `8`。
+   - 先以 `CREATE_SUSPENDED` 创建并加入 Job，再 `ResumeThread`，消除竞态逃逸窗口。
+4. **入口路径校验与环境变量净化**：`entry` 必须为相对路径且 canonicalize 后严格位于该插件目录内（防路径穿越）；仅注入最小必要环境变量。
+5. **默认禁用与权限变更重审**：新发现插件默认禁用；用户须在「设置 → 插件」审查风险权限后手动「授权并启用」。若插件更新后新增未授权权限，宿主自动暂停并要求重新确认。
+6. **输出裁剪与熔断**：单行响应上限 64 KB、超时 2000ms、单插件最多 6 个任务栏项与 4 张气泡卡片；连续失败 3 次自动熔断。
+
+---
+
+## 目录结构
+
+插件放置于：
+
+```text
+%APPDATA%\HachimiMonitor\HachimiMonitor\config\plugins\<plugin_id>\
+├── plugin.toml          # 插件清单（必需）
+└── my_plugin.exe        # 可执行入口（任意语言编译均可）
+```
+
+插件自身持久化配置与隔离数据目录位于：
+
+```text
+%APPDATA%\HachimiMonitor\HachimiMonitor\config\plugin_data\<plugin_id>\
+└── config.toml          # 宿主配置窗口自动维护
+```
+
+---
+
+## `plugin.toml` 清单格式
+
+```toml
+id = "example-sensor"                # 2-48 位小写字母、数字、- 或 _
+name = "Example Sensor"
+version = "0.1.0"
+author = "your-name"
+description = "自定义监控示例"
+entry = "example_sensor.exe"         # 相对于插件目录的路径
+args = []
+min_interval_ms = 2000               # 宿主强制下限 500ms
+max_memory_mb = 128                  # 上限 256MB
+
+permissions = [
+  "bar_metrics",
+  "popover_cards",
+  "custom_settings_window",
+  "read_host_metrics",
+]
+
+# 可选：声明任务栏监控项（便于用户在设置中单独开关）
+[[bar_metrics]]
+id = "custom_load"
+label = "EXT"
+display_name = "外部负载"
+
+# 可选：声明独立配置窗口表单（由宿主安全渲染）
+[[settings_schema]]
+key = "enabled_alert"
+label = "启用高温告警"
+description = "超过阈值时标红显示"
+kind = "toggle"
+default = true
+
+[[settings_schema]]
+key = "threshold"
+label = "告警阈值"
+kind = "number"
+default = 75.0
+min = 40.0
+max = 100.0
+step = 5.0
+
+[[settings_schema]]
+key = "unit"
+label = "温度单位"
+kind = "select"
+default = "°C"
+options = ["°C", "°F"]
+```
+
+### 权限清单
+
+| 权限 | 风险等级 | 说明 |
+| :--- | :--- | :--- |
+| `bar_metrics` | 低 | 向任务栏注册自定义监控项 |
+| `popover_cards` | 低 | 向弹出气泡页添加自定义卡片 |
+| `custom_settings_window` | 低 | 在设置 → 插件页打开声明式配置窗口 |
+| `read_host_metrics` | 低 | 在每次 `poll` 时附带只读宿主指标快照 |
+| `filesystem_plugin_data` | 低 | 传入 `HACHIMI_PLUGIN_DATA_DIR` 隔离数据目录 |
+| `network` | 中 | 声明需要访问网络（UI 中以中风险标识提示用户） |
+| `notifications` | 中 | 发送受宿主限流的 Windows 桌面通知（10 秒冷却、每分钟最多 3 条，标题强制带 `[插件名]` 前缀） |
+| `clipboard_write` | 中 | 仅在用户主动点击卡片按钮时，允许动作响应通过 `copy_text` 写入剪贴板（上限 4 KB） |
+| `process_spawn` | 高 | 允许派生子进程（提升 Job Object 进程数上限，UI 标红提示） |
+
+---
+
+## 通信协议（NDJSON over stdio）
+
+### 宿主 → 插件
+
+每次采样发送一行 JSON 到插件 `stdin`：
+
+```json
+{"type":"poll","config":{"threshold":75.0,"unit":"°C"},"host_metrics":{"cpu_usage_pct":12.4,"ram_usage_pct":45.0}}
+```
+
+当用户在配置窗口修改配置时，宿主会发送通知（无需响应）：
+
+```json
+{"type":"config_changed","config":{"threshold":80.0,"unit":"°C"}}
+```
+
+### 插件 → 宿主
+
+收到 `poll` 后向 `stdout` 输出一行 JSON 并刷新缓冲：
+
+```json
+{
+  "metrics": [
+    {
+      "id": "custom_load",
+      "label": "EXT",
+      "display_name": "外部负载",
+      "value": "42%",
+      "heat": 0.35
+    }
+  ],
+  "cards": [
+    {
+      "id": "custom_card",
+      "title": "外部传感器",
+      "headline": "42°C",
+      "meta": "阈值 75°C · 正常",
+      "progress": 0.42,
+      "heat": 0.35,
+      "sparkline_value": 42.0,
+      "actions": [
+        { "id": "refresh", "label": "刷新" },
+        { "id": "copy", "label": "复制" }
+      ]
+    }
+  ],
+  "notifications": [
+    {
+      "title": "温度偏高",
+      "body": "外部传感器达到 82°C",
+      "level": "warn"
+    }
+  ]
+}
+```
+
+### 气泡卡片点击动作
+
+当用户点击某张插件卡片上的按钮时，宿主向插件 `stdin` 发送：
+
+```json
+{"type":"action","card_id":"custom_card","action_id":"copy","config":{"threshold":75.0}}
+```
+
+插件向 `stdout` 返回一行 JSON：
+
+```json
+{
+  "message": "已复制到剪贴板",
+  "copy_text": "42°C",
+  "refresh_now": false,
+  "notify": {
+    "title": "操作完成",
+    "body": "已复制最新读数",
+    "level": "info"
+  }
+}
+```
+
+- `message`：在卡片上短暂显示 3.5 秒的轻提示（≤ 48 字符）。
+- `copy_text`：需已授权 `clipboard_write`，且只在用户点击动作时由宿主安全写入剪贴板。
+- `refresh_now`：设为 `true` 时宿主会立刻对该插件执行一次 `poll` 刷新数据。
+- `notify`：需已授权 `notifications`，受同一防刷屏限流保护（`level` 可选 `info` / `warn` / `error`）。

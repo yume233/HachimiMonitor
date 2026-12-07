@@ -1,3 +1,12 @@
+[workspace]
+members = [
+    ".",
+    "crates/hachimi-plugin-sdk",
+    "examples/plugins/cpu-power",
+]
+default-members = ["."]
+resolver = "3"
+
 [package]
 name = "hachimi-monitor"
 version = "0.1.0"
@@ -9,8 +18,10 @@ name = "HachimiMonitor"
 path = "src/main.rs"
 
 [dependencies]
+hachimi-plugin-sdk = { path = "crates/hachimi-plugin-sdk" }
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit"] }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 toml = "0.8"
 directories = "6.0"
 libloading = "0.8"
@@ -27,10 +38,14 @@ features = [
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_Security",
+    "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Performance",
+    "Win32_System_Pipes",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
