@@ -9,7 +9,7 @@ resolver = "3"
 
 [package]
 name = "hachimi-monitor"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "HachimiMonitor - High-performance Windows 11 taskbar system monitor built with Rust and GPUI"
 
