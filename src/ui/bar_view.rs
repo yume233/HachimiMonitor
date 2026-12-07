@@ -1,0 +1,259 @@
+use crate::config::{AnchorMode, AppConfig, LayoutMode, MetricItemConfig, MetricKind};
+use crate::metrics::SharedMetrics;
+use crate::metrics::model::MetricsSnapshot;
+use crate::ui::theme::{Palette, heat_ramp_color, resolve_palette};
+use gpui::{Context, FontWeight, MouseButton, Window, div, prelude::*, px};
+use parking_lot::RwLock;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+// Sub-300ms snappy budget per Emil Kowalski's motion principles
+const ANIM_DURATION: Duration = Duration::from_millis(240);
+
+#[derive(Debug, Clone, Copy)]
+pub enum BarAction {
+    TogglePopover,
+}
+
+pub struct BarView {
+    pub config: Arc<RwLock<AppConfig>>,
+    pub metrics: Arc<RwLock<SharedMetrics>>,
+    pub on_action: Arc<dyn Fn(BarAction) + Send + Sync>,
+    anim_from: MetricsSnapshot,
+    anim_to: MetricsSnapshot,
+    anim_start: Instant,
+    last_seq: u64,
+}
+
+impl BarView {
+    pub fn new(
+        config: Arc<RwLock<AppConfig>>,
+        metrics: Arc<RwLock<SharedMetrics>>,
+        on_action: Arc<dyn Fn(BarAction) + Send + Sync>,
+    ) -> Self {
+        let initial = metrics.read().snapshot.clone();
+        Self {
+            config,
+            metrics,
+            on_action,
+            anim_from: initial.clone(),
+            anim_to: initial,
+            anim_start: Instant::now() - ANIM_DURATION,
+            last_seq: 0,
+        }
+    }
+
+    fn ease_out_quart(t: f32) -> f32 {
+        let inv = 1.0 - t.clamp(0.0, 1.0);
+        1.0 - inv * inv * inv * inv
+    }
+
+    fn current_display_snapshot(&mut self, smooth: bool) -> (MetricsSnapshot, bool) {
+        let (latest_seq, latest_snap) = {
+            let guard = self.metrics.read();
+            (guard.seq, guard.snapshot.clone())
+        };
+
+        if !smooth {
+            self.last_seq = latest_seq;
+            self.anim_from = latest_snap.clone();
+            self.anim_to = latest_snap.clone();
+            return (latest_snap, false);
+        }
+
+        if latest_seq != self.last_seq {
+            let prev_t = Self::ease_out_quart(
+                self.anim_start.elapsed().as_secs_f32() / ANIM_DURATION.as_secs_f32(),
+            );
+            let current = if self.last_seq == 0 {
+                latest_snap.clone()
+            } else {
+                self.anim_from.lerp(&self.anim_to, prev_t)
+            };
+            self.anim_from = current;
+            self.anim_to = latest_snap;
+            self.anim_start = Instant::now();
+            self.last_seq = latest_seq;
+        }
+
+        let raw_t = (self.anim_start.elapsed().as_secs_f32() / ANIM_DURATION.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = Self::ease_out_quart(raw_t);
+        let display = self.anim_from.lerp(&self.anim_to, eased);
+        (display, raw_t < 1.0)
+    }
+}
+
+fn cell_estimated_width(kind: MetricKind, scale: f32) -> f32 {
+    // Generous estimate so wide proportional/CJK fonts never clip at the window edges
+    let base = match kind {
+        MetricKind::NetUp | MetricKind::NetDown | MetricKind::DiskRead | MetricKind::DiskWrite => {
+            60.0
+        }
+        _ => 72.0,
+    };
+    base * scale
+}
+
+/// Computes desired logical (width, height) in DIPs for the taskbar overlay.
+pub fn desired_bar_logical_size(cfg: &AppConfig) -> (f32, f32) {
+    let enabled = cfg.enabled_metrics();
+    if enabled.is_empty() {
+        return (130.0, 36.0);
+    }
+    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+    let col_gap = 10.0 * scale;
+    let horiz_pad = 24.0 * scale;
+
+    match cfg.layout_mode {
+        LayoutMode::DualRow => {
+            let mut total_w = horiz_pad;
+            for (idx, chunk) in enabled.chunks(2).enumerate() {
+                if idx > 0 {
+                    total_w += col_gap;
+                }
+                let col_w = chunk
+                    .iter()
+                    .map(|m| cell_estimated_width(m.kind, scale))
+                    .fold(0.0f32, f32::max);
+                total_w += col_w;
+            }
+            let h = (38.0 * scale).clamp(32.0, 46.0);
+            (total_w.clamp(84.0, 860.0), h)
+        }
+        LayoutMode::SingleRow => {
+            let mut total_w = horiz_pad;
+            for (idx, item) in enabled.iter().enumerate() {
+                if idx > 0 {
+                    total_w += col_gap;
+                }
+                total_w += cell_estimated_width(item.kind, scale);
+            }
+            let h = (32.0 * scale).clamp(26.0, 42.0);
+            (total_w.clamp(84.0, 1080.0), h)
+        }
+    }
+}
+
+fn render_metric_cell(
+    item: &MetricItemConfig,
+    snap: &MetricsSnapshot,
+    cfg: &AppConfig,
+    palette: &Palette,
+) -> impl IntoElement {
+    let val_str = snap.format_compact(item.kind, cfg.network_unit);
+    let heat = snap.heat_ratio(item.kind, item);
+    let val_color = heat_ramp_color(palette, heat);
+    // Restrained neutral label so the continuous White -> Yellow -> Red value color is the clear signal
+    let lbl_color = if heat > 0.55 {
+        heat_ramp_color(palette, (heat - 0.35).clamp(0.0, 1.0))
+    } else {
+        palette.label_text
+    };
+    let font_sz = px(cfg.font_size);
+    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+
+    let val_min_w = match item.kind {
+        MetricKind::NetUp | MetricKind::NetDown | MetricKind::DiskRead | MetricKind::DiskWrite => {
+            34.0 * scale
+        }
+        _ => 26.0 * scale,
+    };
+
+    // Natural label sizing (no hardcoded width) prevents overlap on ANY custom font family
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_start()
+        .gap(px(4.0 * scale))
+        .text_size(font_sz)
+        .line_height(px(cfg.font_size * 1.2))
+        .font_family(cfg.font_family.clone())
+        .whitespace_nowrap()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(lbl_color)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(item.kind.short_label()),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .min_w(px(val_min_w))
+                .text_color(val_color)
+                .font_weight(FontWeight::MEDIUM)
+                .child(val_str),
+        )
+}
+
+impl Render for BarView {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = self.config.read().clone();
+        let (snap, animating) = self.current_display_snapshot(cfg.smooth_animation);
+        if animating {
+            // Syncs smoothly with the display's native VSync refresh rate (60/120/144/240Hz+)
+            // and automatically stops when the 380ms transition settles (0% idle GPU).
+            window.request_animation_frame();
+        }
+
+        // Taskbar monitor text always follows the actual Windows taskbar theme,
+        // never turning dark-on-dark when the user switches the app UI to Light mode.
+        let palette = resolve_palette(crate::config::ThemeMode::System, cfg.bg_opacity);
+        let enabled: Vec<MetricItemConfig> = cfg.enabled_metrics().into_iter().cloned().collect();
+        let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+
+        let on_action_left = self.on_action.clone();
+
+        let v_shift = (5.0 + cfg.taskbar_offset_y as f32).clamp(-8.0, 16.0);
+        let mut root = div()
+            .id("syspulse-bar-root")
+            .size_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .pt(px(v_shift.max(0.0)))
+            .pb(px((-v_shift).max(0.0)))
+            .bg(palette.bar_bg)
+            .on_mouse_down(MouseButton::Left, move |_ev, _window, _cx| {
+                (on_action_left)(BarAction::TogglePopover);
+            });
+
+        root = match cfg.anchor_mode {
+            AnchorMode::TaskbarTrayLeft => root.justify_end().pl(px(8.0 * scale)).pr(px(4.0)),
+            AnchorMode::TaskbarLeft => root.justify_start().pl(px(4.0)).pr(px(8.0 * scale)),
+            AnchorMode::Floating { .. } => root.justify_center().px(px(8.0 * scale)),
+        };
+
+        if enabled.is_empty() {
+            return root.child(
+                div()
+                    .text_size(px(cfg.font_size))
+                    .text_color(palette.label_text)
+                    .child("HachimiMonitor"),
+            );
+        }
+
+        match cfg.layout_mode {
+            LayoutMode::DualRow => {
+                root = root.gap(px(10.0 * scale));
+                for chunk in enabled.chunks(2) {
+                    let mut col = div().flex().flex_col().justify_center().gap(px(1.5));
+                    for item in chunk {
+                        col = col.child(render_metric_cell(item, &snap, &cfg, &palette));
+                    }
+                    root = root.child(col);
+                }
+            }
+            LayoutMode::SingleRow => {
+                root = root.gap(px(10.0 * scale));
+                for item in &enabled {
+                    root = root.child(render_metric_cell(item, &snap, &cfg, &palette));
+                }
+            }
+        }
+
+        root
+    }
+}
