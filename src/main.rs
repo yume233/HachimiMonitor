@@ -4,6 +4,7 @@ mod config;
 mod i18n;
 mod metrics;
 mod platform;
+mod plugins;
 mod ui;
 
 use crate::config::AppConfig;
@@ -16,23 +17,32 @@ use crate::platform::taskbar::{
     position_popover_near_bar,
 };
 use crate::platform::tray::{TrayEvent, spawn_tray_thread};
+use crate::plugins::PluginHost;
 use crate::ui::bar_view::{BarAction, BarView, desired_bar_logical_size};
-use crate::ui::popover_view::{POPOVER_HEIGHT, POPOVER_WIDTH, PopoverView};
-use crate::ui::settings_view::SettingsView;
+use crate::ui::plugin_config_view::PluginConfigView;
+use crate::ui::popover_view::{POPOVER_WIDTH, PopoverView, desired_popover_height};
+use crate::ui::settings::SettingsView;
 use gpui::{
     App, Application, Bounds, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, prelude::*, px, size,
 };
 use parking_lot::RwLock;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum AppCommand {
     MetricsUpdated,
     ConfigChanged,
     OpenSettings,
+    OpenPluginConfig(String),
+    PluginCardAction {
+        plugin_id: String,
+        card_id: String,
+        action_id: String,
+    },
     TogglePopover,
     ClosePopover,
     Tray(TrayEvent),
@@ -42,6 +52,7 @@ fn open_settings_window(
     cx: &mut App,
     config: Arc<RwLock<AppConfig>>,
     metrics: Arc<RwLock<SharedMetrics>>,
+    plugin_host: Arc<PluginHost>,
     cmd_tx: async_channel::Sender<AppCommand>,
 ) -> Option<WindowHandle<SettingsView>> {
     let bounds = Bounds::centered(None, size(px(680.0), px(570.0)), cx);
@@ -60,16 +71,50 @@ fn open_settings_window(
         },
         move |window, cx| {
             window.set_window_title("HachimiMonitor 设置");
-            let tx = cmd_tx.clone();
+            let tx_cfg = cmd_tx.clone();
+            let tx_plug = cmd_tx.clone();
             cx.new(move |_| {
                 SettingsView::new(
                     config,
                     metrics,
+                    plugin_host,
                     Arc::new(move || {
-                        let _ = tx.try_send(AppCommand::ConfigChanged);
+                        let _ = tx_cfg.try_send(AppCommand::ConfigChanged);
+                    }),
+                    Arc::new(move |plugin_id| {
+                        let _ = tx_plug.try_send(AppCommand::OpenPluginConfig(plugin_id));
                     }),
                 )
             })
+        },
+    )
+    .ok()
+}
+
+fn open_plugin_config_window(
+    cx: &mut App,
+    config: Arc<RwLock<AppConfig>>,
+    plugin_host: Arc<PluginHost>,
+    plugin_id: String,
+) -> Option<WindowHandle<PluginConfigView>> {
+    let manifest = plugin_host.get_plugin_manifest(&plugin_id)?;
+    let bounds = Bounds::centered(None, size(px(460.0), px(440.0)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            window_decorations: Some(WindowDecorations::Client),
+            window_background: WindowBackgroundAppearance::Opaque,
+            kind: WindowKind::Normal,
+            is_movable: true,
+            is_resizable: true,
+            focus: true,
+            show: true,
+            ..Default::default()
+        },
+        move |window, cx| {
+            window.set_window_title(&format!("{} - HachimiMonitor", manifest.name));
+            cx.new(move |_| PluginConfigView::new(config, plugin_host, plugin_id, manifest))
         },
     )
     .ok()
@@ -79,9 +124,11 @@ fn open_popover_window(
     cx: &mut App,
     config: Arc<RwLock<AppConfig>>,
     metrics: Arc<RwLock<SharedMetrics>>,
+    plugin_host: Arc<PluginHost>,
     cmd_tx: async_channel::Sender<AppCommand>,
 ) -> Option<WindowHandle<PopoverView>> {
-    let bounds = Bounds::centered(None, size(px(POPOVER_WIDTH), px(POPOVER_HEIGHT)), cx);
+    let pop_h = desired_popover_height(&plugin_host.ui_snapshot().active_popover_cards);
+    let bounds = Bounds::centered(None, size(px(POPOVER_WIDTH), px(pop_h)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -98,6 +145,7 @@ fn open_popover_window(
             window.set_window_title(POPOVER_WINDOW_TITLE);
             let tx_set = cmd_tx.clone();
             let tx_cls = cmd_tx.clone();
+            let tx_act = cmd_tx.clone();
             cx.new(move |cx| {
                 cx.observe_window_activation(window, |view: &mut PopoverView, window, _cx| {
                     if !window.is_window_active()
@@ -110,12 +158,20 @@ fn open_popover_window(
                 PopoverView::new(
                     config,
                     metrics,
+                    plugin_host,
                     Arc::new(move || {
                         let _ = tx_set.try_send(AppCommand::ClosePopover);
                         let _ = tx_set.try_send(AppCommand::OpenSettings);
                     }),
                     Arc::new(move || {
                         let _ = tx_cls.try_send(AppCommand::ClosePopover);
+                    }),
+                    Arc::new(move |plugin_id, card_id, action_id| {
+                        let _ = tx_act.try_send(AppCommand::PluginCardAction {
+                            plugin_id,
+                            card_id,
+                            action_id,
+                        });
                     }),
                 )
             })
@@ -134,12 +190,13 @@ fn main() {
 
     let _single_instance =
         match SingleInstanceGuard::acquire("Global\\HachimiMonitor_SingleInstance_V1") {
-        Some(g) => g,
-        None => return,
-    };
+            Some(g) => g,
+            None => return,
+        };
 
     let config = Arc::new(RwLock::new(AppConfig::load()));
     let metrics = Arc::new(RwLock::new(SharedMetrics::default()));
+    let plugin_host = PluginHost::new(&config.read());
     let popover_open = Arc::new(AtomicBool::new(false));
     let running = Arc::new(AtomicBool::new(true));
 
@@ -151,6 +208,7 @@ fn main() {
         spawn_collector_thread(
             config.clone(),
             metrics.clone(),
+            plugin_host.clone(),
             popover_open.clone(),
             running.clone(),
             move || {
@@ -169,16 +227,19 @@ fn main() {
 
     let app_config = config.clone();
     let app_metrics = metrics.clone();
+    let app_plugins = plugin_host.clone();
     let app_popover_open = popover_open.clone();
     let app_running = running.clone();
 
     Application::new().run(move |cx: &mut App| {
-        let (init_w, init_h) = desired_bar_logical_size(&app_config.read());
+        let init_plugin_metrics = app_plugins.ui_snapshot().active_bar_metrics;
+        let (init_w, init_h) = desired_bar_logical_size(&app_config.read(), &init_plugin_metrics);
         let init_bounds = Bounds::centered(None, size(px(init_w), px(init_h)), cx);
 
         let bar_tx = cmd_tx.clone();
         let bar_cfg = app_config.clone();
         let bar_met = app_metrics.clone();
+        let bar_plug = app_plugins.clone();
 
         let bar_handle = cx
             .open_window(
@@ -199,6 +260,7 @@ fn main() {
                         BarView::new(
                             bar_cfg,
                             bar_met,
+                            bar_plug,
                             Arc::new(move |act| match act {
                                 BarAction::TogglePopover => {
                                     let _ = bar_tx.try_send(AppCommand::TogglePopover);
@@ -213,6 +275,7 @@ fn main() {
         // Reactive command dispatcher (event-driven, zero busy-wait)
         let cmd_cfg = app_config.clone();
         let cmd_met = app_metrics.clone();
+        let cmd_plug = app_plugins.clone();
         let cmd_pop_flag = app_popover_open.clone();
         let cmd_running = app_running.clone();
         let cmd_tx_inner = cmd_tx.clone();
@@ -221,6 +284,8 @@ fn main() {
             Arc::new(RwLock::new(None));
         let popover_slot: Arc<RwLock<Option<WindowHandle<PopoverView>>>> =
             Arc::new(RwLock::new(None));
+        let plugin_cfg_slots: Arc<RwLock<BTreeMap<String, WindowHandle<PluginConfigView>>>> =
+            Arc::new(RwLock::new(BTreeMap::new()));
 
         let pop_slot_for_anchor = popover_slot.clone();
 
@@ -269,10 +334,55 @@ fn main() {
                                     cx,
                                     cmd_cfg.clone(),
                                     cmd_met.clone(),
+                                    cmd_plug.clone(),
                                     cmd_tx_inner.clone(),
                                 );
                             }
                         });
+                    }
+                    AppCommand::OpenPluginConfig(plugin_id) => {
+                        let _ = cx.update(|cx| {
+                            let existing = plugin_cfg_slots.read().get(&plugin_id).copied();
+                            let need_new = match existing {
+                                Some(h) => h
+                                    .update(cx, |_, window, cx| {
+                                        window.activate_window();
+                                        cx.notify();
+                                    })
+                                    .is_err(),
+                                None => true,
+                            };
+                            if need_new
+                                && let Some(h) = open_plugin_config_window(
+                                    cx,
+                                    cmd_cfg.clone(),
+                                    cmd_plug.clone(),
+                                    plugin_id.clone(),
+                                )
+                            {
+                                plugin_cfg_slots.write().insert(plugin_id, h);
+                            }
+                        });
+                    }
+                    AppCommand::PluginCardAction {
+                        plugin_id,
+                        card_id,
+                        action_id,
+                    } => {
+                        let plug = cmd_plug.clone();
+                        let cfg_snap = cmd_cfg.read().clone();
+                        let met_snap = cmd_met.read().snapshot.clone();
+                        let tx_done = cmd_tx_inner.clone();
+                        std::thread::Builder::new()
+                            .name("plugin-action".into())
+                            .spawn(move || {
+                                if plug.dispatch_card_action(
+                                    &plugin_id, &card_id, &action_id, &cfg_snap, &met_snap,
+                                ) {
+                                    let _ = tx_done.try_send(AppCommand::MetricsUpdated);
+                                }
+                            })
+                            .ok();
                     }
                     AppCommand::TogglePopover => {
                         let _ = cx.update(|cx| {
@@ -287,6 +397,7 @@ fn main() {
                                     cx,
                                     cmd_cfg.clone(),
                                     cmd_met.clone(),
+                                    cmd_plug.clone(),
                                     cmd_tx_inner.clone(),
                                 ) {
                                     *popover_slot.write() = Some(h);
@@ -299,11 +410,14 @@ fn main() {
                                         let sf = h
                                             .update(cx, |_, window, _| window.scale_factor())
                                             .unwrap_or(1.0);
+                                        let pop_h = desired_popover_height(
+                                            &cmd_plug.ui_snapshot().active_popover_cards,
+                                        );
                                         let is_top = position_popover_near_bar(
                                             bar_hwnd,
                                             pop_hwnd,
                                             (POPOVER_WIDTH * sf).round() as i32,
-                                            (POPOVER_HEIGHT * sf).round() as i32,
+                                            (pop_h * sf).round() as i32,
                                         );
                                         let _ = h.update(cx, |view, _, cx| {
                                             view.is_top_taskbar = is_top;
@@ -365,6 +479,7 @@ fn main() {
 
         // Lightweight Windows 11 taskbar anchor & topmost keeper
         let anchor_cfg = app_config.clone();
+        let anchor_plug = app_plugins.clone();
         let anchor_running = app_running.clone();
         cx.spawn(async move |cx| {
             let mut styled = false;
@@ -399,7 +514,8 @@ fn main() {
                     .update(cx, |_, window, _| window.scale_factor())
                     .unwrap_or(1.0);
 
-                let (log_w, log_h) = desired_bar_logical_size(&cfg);
+                let plug_snap = anchor_plug.ui_snapshot();
+                let (log_w, log_h) = desired_bar_logical_size(&cfg, &plug_snap.active_bar_metrics);
                 let phys_w = (log_w * scale_factor).round() as i32;
                 let phys_h = (log_h * scale_factor).round() as i32;
                 let offset_px = (cfg.taskbar_offset_x as f32 * scale_factor).round() as i32;
@@ -417,21 +533,22 @@ fn main() {
                     }
 
                     // Keep popover aligned if open
-                    if let Some(pop_h) = *pop_slot_for_anchor.read() {
-                        if let Some(pop_hwnd) = find_window_by_title(POPOVER_WINDOW_TITLE) {
-                            let pop_sf = pop_h
-                                .update(cx, |_, window, _| window.scale_factor())
-                                .unwrap_or(scale_factor);
-                            let is_top = position_popover_near_bar(
-                                bar_hwnd,
-                                pop_hwnd,
-                                (POPOVER_WIDTH * pop_sf).round() as i32,
-                                (POPOVER_HEIGHT * pop_sf).round() as i32,
-                            );
-                            let _ = pop_h.update(cx, |view, _, _| {
-                                view.is_top_taskbar = is_top;
-                            });
-                        }
+                    if let Some(pop_h) = *pop_slot_for_anchor.read()
+                        && let Some(pop_hwnd) = find_window_by_title(POPOVER_WINDOW_TITLE)
+                    {
+                        let pop_sf = pop_h
+                            .update(cx, |_, window, _| window.scale_factor())
+                            .unwrap_or(scale_factor);
+                        let pop_h_logical = desired_popover_height(&plug_snap.active_popover_cards);
+                        let is_top = position_popover_near_bar(
+                            bar_hwnd,
+                            pop_hwnd,
+                            (POPOVER_WIDTH * pop_sf).round() as i32,
+                            (pop_h_logical * pop_sf).round() as i32,
+                        );
+                        let _ = pop_h.update(cx, |view, _, _| {
+                            view.is_top_taskbar = is_top;
+                        });
                     }
                 }
             }
