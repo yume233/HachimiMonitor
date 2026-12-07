@@ -1,0 +1,8 @@
+[package]
+name = "cpu-power"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+hachimi-plugin-sdk = { path = "../../../crates/hachimi-plugin-sdk" }
+serde_json = "1.0"
