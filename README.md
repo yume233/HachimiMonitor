@@ -146,4 +146,8 @@ cargo build --release
 
 ## License
 
-[MIT License](LICENSE)
+- 本项目源码（HachimiMonitor 与 `hachimi-plugin-sdk`）采用 [MIT License](LICENSE) 开源。
+- 随程序内嵌的未修改第三方硬件组件遵循其原开源协议：
+  - `assets/pawnio/PawnIO_setup.exe`：来自 [namazso/PawnIO](https://github.com/namazso/PawnIO)，采用 **GPL-2.0-or-later**（附带 Device IOCTL Special Exception）；
+  - `assets/pawnio/{RyzenSMU,AMDFamily17,IntelMSR}.bin`：来自 [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules)，采用 **LGPL-2.1**。
+- 完整版权声明与上游源码说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
