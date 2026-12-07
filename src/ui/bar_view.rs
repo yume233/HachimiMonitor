@@ -1,9 +1,14 @@
-use crate::config::{AnchorMode, AppConfig, LayoutMode, MetricItemConfig, MetricKind};
+use crate::config::{
+    AnchorMode, AppConfig, BarTextEffect, BarVisualMode, LayoutMode, MetricItemConfig, MetricKind,
+};
 use crate::metrics::SharedMetrics;
 use crate::metrics::model::MetricsSnapshot;
 use crate::plugins::{PluginHost, ResolvedBarMetric};
-use crate::ui::theme::{Palette, heat_ramp_color, resolve_palette};
-use gpui::{Context, FontWeight, MouseButton, Window, div, prelude::*, px};
+use crate::ui::theme::{
+    Palette, bar_text_effect_color, heat_ramp_color_from_base, progress_fill_color,
+    resolve_bar_base_color, resolve_bar_base_hex, resolve_palette,
+};
+use gpui::{Context, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px};
 use parking_lot::RwLock;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -182,46 +187,193 @@ pub fn desired_bar_logical_size(
     }
 }
 
+fn builtin_percentage_ratio(kind: MetricKind, snap: &MetricsSnapshot) -> Option<f32> {
+    match kind {
+        MetricKind::CpuUsage => Some((snap.cpu_usage_pct / 100.0).clamp(0.0, 1.0)),
+        MetricKind::RamUsage => Some((snap.ram_usage_pct / 100.0).clamp(0.0, 1.0)),
+        MetricKind::GpuUsage => snap.gpu_usage_pct.map(|v| (v / 100.0).clamp(0.0, 1.0)),
+        MetricKind::GpuMem => snap.gpu_mem_pct.map(|v| (v / 100.0).clamp(0.0, 1.0)),
+        _ => None,
+    }
+}
+
+fn plugin_percentage_ratio(value: &str) -> Option<f32> {
+    let raw = value.trim().strip_suffix('%')?;
+    let parsed: f32 = raw.trim().parse().ok()?;
+    if parsed.is_finite() {
+        Some((parsed / 100.0).clamp(0.0, 1.0))
+    } else {
+        None
+    }
+}
+
+fn styled_bar_text(
+    text: String,
+    color: Hsla,
+    weight: FontWeight,
+    effect: BarTextEffect,
+    effect_color: Hsla,
+) -> gpui::Div {
+    match effect {
+        BarTextEffect::None => div().font_weight(weight).text_color(color).child(text),
+        BarTextEffect::Shadow => div()
+            .relative()
+            .font_weight(weight)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(1.0))
+                    .top(px(1.0))
+                    .text_color(effect_color)
+                    .child(text.clone()),
+            )
+            .child(div().relative().text_color(color).child(text)),
+        BarTextEffect::Outline => div()
+            .relative()
+            .font_weight(weight)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-1.0))
+                    .top(px(0.0))
+                    .text_color(effect_color)
+                    .child(text.clone()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(1.0))
+                    .top(px(0.0))
+                    .text_color(effect_color)
+                    .child(text.clone()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(-1.0))
+                    .text_color(effect_color)
+                    .child(text.clone()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(1.0))
+                    .text_color(effect_color)
+                    .child(text.clone()),
+            )
+            .child(div().relative().text_color(color).child(text)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_bar_cell_inner(
+    label: String,
+    value: String,
+    heat: f32,
+    pct_ratio: Option<f32>,
+    val_min_w: f32,
+    cfg: &AppConfig,
+    palette: &Palette,
+) -> impl IntoElement {
+    let base_hex = resolve_bar_base_hex(palette, cfg.bar_text_color.as_deref());
+    let base_color = resolve_bar_base_color(palette, cfg.bar_text_color.as_deref());
+    let effect_color = bar_text_effect_color(palette);
+    let font_sz = px(cfg.font_size);
+    let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
+
+    let (lbl_color, val_color, bg_fill) = match cfg.bar_visual_mode {
+        BarVisualMode::TextHeat => {
+            let vc = heat_ramp_color_from_base(palette, base_hex, heat);
+            let lc = if heat > 0.55 {
+                heat_ramp_color_from_base(palette, base_hex, (heat - 0.35).clamp(0.0, 1.0))
+            } else if cfg.bar_text_color.is_some() {
+                base_color
+            } else {
+                palette.label_text
+            };
+            (lc, vc, None)
+        }
+        BarVisualMode::ProgressBar => {
+            let fill = pct_ratio.map(|ratio| (ratio, progress_fill_color(palette, ratio)));
+            (base_color, base_color, fill)
+        }
+    };
+
+    let mut container = div()
+        .relative()
+        .overflow_hidden()
+        .px(px(2.0 * scale))
+        .text_size(font_sz)
+        .line_height(px(cfg.font_size * 1.2))
+        .font_family(cfg.font_family.clone())
+        .whitespace_nowrap();
+
+    // Sharp square semi-transparent progress bar behind percentage metrics only
+    if let Some((ratio, fill_color)) = bg_fill
+        && ratio > 0.005
+    {
+        container = container.child(
+            div()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .w(gpui::relative(ratio))
+                .bg(fill_color),
+        );
+    }
+
+    container.child(
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_start()
+            .gap(px(4.0 * scale))
+            .child(
+                styled_bar_text(
+                    label,
+                    lbl_color,
+                    FontWeight::SEMIBOLD,
+                    cfg.bar_text_effect,
+                    effect_color,
+                )
+                .flex_shrink_0(),
+            )
+            .child(
+                styled_bar_text(
+                    value,
+                    val_color,
+                    FontWeight::MEDIUM,
+                    cfg.bar_text_effect,
+                    effect_color,
+                )
+                .flex_shrink_0()
+                .min_w(px(val_min_w)),
+            ),
+    )
+}
+
 fn render_plugin_cell(
     pm: &ResolvedBarMetric,
     cfg: &AppConfig,
     palette: &Palette,
 ) -> impl IntoElement {
     let heat = pm.metric.heat.clamp(0.0, 1.0);
-    let val_color = heat_ramp_color(palette, heat);
-    let lbl_color = if heat > 0.55 {
-        heat_ramp_color(palette, (heat - 0.35).clamp(0.0, 1.0))
-    } else {
-        palette.label_text
-    };
-    let font_sz = px(cfg.font_size);
+    let pct_ratio = plugin_percentage_ratio(&pm.metric.value);
     let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
-
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_start()
-        .gap(px(4.0 * scale))
-        .text_size(font_sz)
-        .line_height(px(cfg.font_size * 1.2))
-        .font_family(cfg.font_family.clone())
-        .whitespace_nowrap()
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(lbl_color)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(pm.metric.label.clone()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .min_w(px(26.0 * scale))
-                .text_color(val_color)
-                .font_weight(FontWeight::MEDIUM)
-                .child(pm.metric.value.clone()),
-        )
+    render_bar_cell_inner(
+        pm.metric.label.clone(),
+        pm.metric.value.clone(),
+        heat,
+        pct_ratio,
+        26.0 * scale,
+        cfg,
+        palette,
+    )
 }
 
 fn render_metric_cell(
@@ -232,49 +384,23 @@ fn render_metric_cell(
 ) -> impl IntoElement {
     let val_str = snap.format_compact(item.kind, cfg.network_unit);
     let heat = snap.heat_ratio(item.kind, item);
-    let val_color = heat_ramp_color(palette, heat);
-    // Restrained neutral label so the continuous White -> Yellow -> Red value color is the clear signal
-    let lbl_color = if heat > 0.55 {
-        heat_ramp_color(palette, (heat - 0.35).clamp(0.0, 1.0))
-    } else {
-        palette.label_text
-    };
-    let font_sz = px(cfg.font_size);
+    let pct_ratio = builtin_percentage_ratio(item.kind, snap);
     let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
-
     let val_min_w = match item.kind {
         MetricKind::NetUp | MetricKind::NetDown | MetricKind::DiskRead | MetricKind::DiskWrite => {
             34.0 * scale
         }
         _ => 26.0 * scale,
     };
-
-    // Natural label sizing (no hardcoded width) prevents overlap on ANY custom font family
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_start()
-        .gap(px(4.0 * scale))
-        .text_size(font_sz)
-        .line_height(px(cfg.font_size * 1.2))
-        .font_family(cfg.font_family.clone())
-        .whitespace_nowrap()
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(lbl_color)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(item.kind.short_label()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .min_w(px(val_min_w))
-                .text_color(val_color)
-                .font_weight(FontWeight::MEDIUM)
-                .child(val_str),
-        )
+    render_bar_cell_inner(
+        item.kind.short_label().to_string(),
+        val_str,
+        heat,
+        pct_ratio,
+        val_min_w,
+        cfg,
+        palette,
+    )
 }
 
 impl Render for BarView {

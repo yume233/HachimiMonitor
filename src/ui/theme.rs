@@ -39,7 +39,7 @@ fn rgb_tuple(hex: u32) -> (f32, f32, f32) {
     )
 }
 
-fn lerp_rgb(a: u32, b: u32, t: f32) -> Hsla {
+fn lerp_rgb_alpha(a: u32, b: u32, t: f32, alpha: f32) -> Hsla {
     let t = t.clamp(0.0, 1.0);
     let (r1, g1, b1) = rgb_tuple(a);
     let (r2, g2, b2) = rgb_tuple(b);
@@ -47,36 +47,97 @@ fn lerp_rgb(a: u32, b: u32, t: f32) -> Hsla {
         r: r1 + (r2 - r1) * t,
         g: g1 + (g2 - g1) * t,
         b: b1 + (b2 - b1) * t,
-        a: 1.0,
+        a: alpha.clamp(0.0, 1.0),
     }
     .into()
+}
+
+fn lerp_rgb(a: u32, b: u32, t: f32) -> Hsla {
+    lerp_rgb_alpha(a, b, t, 1.0)
+}
+
+/// Parses `#RRGGBB` or `RRGGBB` into a 24-bit RGB integer.
+pub fn parse_hex_color(s: &str) -> Option<u32> {
+    let trimmed = s.trim().strip_prefix('#').unwrap_or(s.trim());
+    if trimmed.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(trimmed, 16).ok()
+}
+
+pub fn resolve_bar_base_hex(palette: &Palette, custom_hex: Option<&str>) -> u32 {
+    if let Some(hex) = custom_hex.and_then(parse_hex_color) {
+        return hex;
+    }
+    if palette.is_light { 0x18181B } else { 0xF4F4F5 }
+}
+
+pub fn resolve_bar_base_color(palette: &Palette, custom_hex: Option<&str>) -> Hsla {
+    hex_rgba(resolve_bar_base_hex(palette, custom_hex), 1.0)
+}
+
+pub fn bar_text_effect_color(palette: &Palette) -> Hsla {
+    if palette.is_light {
+        hex_rgba(0xFFFFFF, 0.78)
+    } else {
+        hex_rgba(0x000000, 0.80)
+    }
+}
+
+/// Semi-transparent Green -> Yellow -> Red background fill for percentage metrics.
+pub fn progress_fill_color(palette: &Palette, ratio: f32) -> Hsla {
+    let r = ratio.clamp(0.0, 1.0);
+    if palette.is_light {
+        const GREEN: u32 = 0x16A34A;
+        const YELLOW: u32 = 0xD97706;
+        const RED: u32 = 0xDC2626;
+        const ALPHA: f32 = 0.36;
+        if r <= 0.55 {
+            lerp_rgb_alpha(GREEN, YELLOW, r / 0.55, ALPHA)
+        } else {
+            lerp_rgb_alpha(YELLOW, RED, (r - 0.55) / 0.45, ALPHA)
+        }
+    } else {
+        const GREEN: u32 = 0x22C55E;
+        const YELLOW: u32 = 0xEAB308;
+        const RED: u32 = 0xEF4444;
+        const ALPHA: f32 = 0.50;
+        if r <= 0.55 {
+            lerp_rgb_alpha(GREEN, YELLOW, r / 0.55, ALPHA)
+        } else {
+            lerp_rgb_alpha(YELLOW, RED, (r - 0.55) / 0.45, ALPHA)
+        }
+    }
+}
+
+/// Smooth thermal/load color ramp starting from a custom or theme base color:
+/// Base (0.0) -> Warm Yellow (0.5) -> Vivid Red (1.0).
+pub fn heat_ramp_color_from_base(palette: &Palette, base_hex: u32, heat: f32) -> Hsla {
+    let h = heat.clamp(0.0, 1.0);
+    if palette.is_light {
+        const MID: u32 = 0xD97706;
+        const HIGH: u32 = 0xDC2626;
+        if h <= 0.5 {
+            lerp_rgb(base_hex, MID, h * 2.0)
+        } else {
+            lerp_rgb(MID, HIGH, (h - 0.5) * 2.0)
+        }
+    } else {
+        const MID: u32 = 0xFACC15;
+        const HIGH: u32 = 0xF43F5E;
+        if h <= 0.5 {
+            lerp_rgb(base_hex, MID, h * 2.0)
+        } else {
+            lerp_rgb(MID, HIGH, (h - 0.5) * 2.0)
+        }
+    }
 }
 
 /// Smooth thermal/load color ramp: White (0.0) -> Warm Yellow (0.5) -> Vivid Red (1.0).
 /// Adapts contrast automatically for dark vs. light Windows 11 taskbar.
 pub fn heat_ramp_color(palette: &Palette, heat: f32) -> Hsla {
-    let h = heat.clamp(0.0, 1.0);
-    if palette.is_light {
-        // Light taskbar: Ink Neutral -> Warm Amber -> Crimson Red
-        const BASE: u32 = 0x18181B;
-        const MID: u32 = 0xD97706;
-        const HIGH: u32 = 0xDC2626;
-        if h <= 0.5 {
-            lerp_rgb(BASE, MID, h * 2.0)
-        } else {
-            lerp_rgb(MID, HIGH, (h - 0.5) * 2.0)
-        }
-    } else {
-        // Dark taskbar: Crisp White -> Warm Yellow -> Coral Red
-        const BASE: u32 = 0xF4F4F5;
-        const MID: u32 = 0xFACC15;
-        const HIGH: u32 = 0xF43F5E;
-        if h <= 0.5 {
-            lerp_rgb(BASE, MID, h * 2.0)
-        } else {
-            lerp_rgb(MID, HIGH, (h - 0.5) * 2.0)
-        }
-    }
+    let base = if palette.is_light { 0x18181B } else { 0xF4F4F5 };
+    heat_ramp_color_from_base(palette, base, heat)
 }
 
 pub fn resolve_palette(mode: ThemeMode, bg_opacity: f32) -> Palette {

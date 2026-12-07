@@ -1,8 +1,8 @@
 use super::{SettingsView, seg_btn, setting_row};
-use crate::config::{AnchorMode, AppConfig, LayoutMode, ThemeMode};
+use crate::config::{AnchorMode, AppConfig, BarTextEffect, BarVisualMode, LayoutMode, ThemeMode};
 use crate::i18n::{tr, tr_fmt};
 use crate::ui::theme::Palette;
-use gpui::{Context, Div, FontWeight, MouseButton, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
 
 impl SettingsView {
     pub(super) fn render_appearance(
@@ -319,6 +319,161 @@ impl SettingsView {
                             cx.listener(|this, _, _, cx| {
                                 this.mutate_config(cx, |c| {
                                     c.taskbar_offset_y = (c.taskbar_offset_y + 1).clamp(-8, 8)
+                                });
+                            }),
+                        ),
+                    ),
+                palette,
+            ))
+            .child(setting_row(
+                tr(lang, "bar_visual_title"),
+                tr(lang, "bar_visual_desc"),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(6.0))
+                    .child(
+                        seg_btn(
+                            "visual-heat",
+                            tr(lang, "bar_visual_heat"),
+                            cfg.bar_visual_mode == BarVisualMode::TextHeat,
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| {
+                                    c.bar_visual_mode = BarVisualMode::TextHeat
+                                });
+                            }),
+                        ),
+                    )
+                    .child(
+                        seg_btn(
+                            "visual-progress",
+                            tr(lang, "bar_visual_progress"),
+                            cfg.bar_visual_mode == BarVisualMode::ProgressBar,
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| {
+                                    c.bar_visual_mode = BarVisualMode::ProgressBar
+                                });
+                            }),
+                        ),
+                    ),
+                palette,
+            ))
+            .child(setting_row(
+                tr(lang, "bar_text_color_title"),
+                tr(lang, "bar_text_color_desc"),
+                {
+                    let presets: [(&str, u32); 6] = [
+                        ("#FFFFFF", 0xFFFF_FFFF),
+                        ("#D4D4D8", 0xD4D4_D8FF),
+                        ("#7DD3FC", 0x7DD3_FCFF),
+                        ("#86EFAC", 0x86EF_ACFF),
+                        ("#FDE68A", 0xFDE6_8AFF),
+                        ("#18181B", 0x1818_1BFF),
+                    ];
+                    let mut row = div().flex().flex_row().items_center().gap(px(6.0)).child(
+                        seg_btn(
+                            "txt-color-auto",
+                            tr(lang, "theme_system"),
+                            cfg.bar_text_color.is_none(),
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| c.bar_text_color = None);
+                            }),
+                        ),
+                    );
+                    for (idx, (hex_str, swatch_rgba)) in presets.iter().enumerate() {
+                        let active = cfg
+                            .bar_text_color
+                            .as_deref()
+                            .is_some_and(|c| c.eq_ignore_ascii_case(hex_str));
+                        let chosen = (*hex_str).to_string();
+                        row = row.child(
+                            div()
+                                .id(("txt-color-swatch", idx))
+                                .w(px(20.0))
+                                .h(px(20.0))
+                                .rounded_full()
+                                .bg(rgba(*swatch_rgba))
+                                .border_2()
+                                .border_color(if active {
+                                    palette.accent_bg
+                                } else {
+                                    palette.panel_border_hover
+                                })
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let v = chosen.clone();
+                                        this.mutate_config(cx, |c| c.bar_text_color = Some(v));
+                                    }),
+                                ),
+                        );
+                    }
+                    row
+                },
+                palette,
+            ))
+            .child(setting_row(
+                tr(lang, "bar_text_effect_title"),
+                tr(lang, "bar_text_effect_desc"),
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(5.0))
+                    .child(
+                        seg_btn(
+                            "txt-fx-none",
+                            tr(lang, "bar_text_effect_none"),
+                            cfg.bar_text_effect == BarTextEffect::None,
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| c.bar_text_effect = BarTextEffect::None);
+                            }),
+                        ),
+                    )
+                    .child(
+                        seg_btn(
+                            "txt-fx-shadow",
+                            tr(lang, "bar_text_effect_shadow"),
+                            cfg.bar_text_effect == BarTextEffect::Shadow,
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| {
+                                    c.bar_text_effect = BarTextEffect::Shadow
+                                });
+                            }),
+                        ),
+                    )
+                    .child(
+                        seg_btn(
+                            "txt-fx-outline",
+                            tr(lang, "bar_text_effect_outline"),
+                            cfg.bar_text_effect == BarTextEffect::Outline,
+                            palette,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.mutate_config(cx, |c| {
+                                    c.bar_text_effect = BarTextEffect::Outline
                                 });
                             }),
                         ),

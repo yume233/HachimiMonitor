@@ -124,6 +124,21 @@ pub enum NetworkUnit {
     BitsPerSec,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarVisualMode {
+    #[default]
+    TextHeat,
+    ProgressBar,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BarTextEffect {
+    #[default]
+    None,
+    Shadow,
+    Outline,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PluginUserRecord {
@@ -154,6 +169,10 @@ pub struct AppConfig {
     pub smooth_animation: bool,
     pub cpu_temp_offset_c: i32,
     pub language: String,
+    pub bar_visual_mode: BarVisualMode,
+    /// Optional `#RRGGBB` base text color for the taskbar (`None` = follow taskbar theme).
+    pub bar_text_color: Option<String>,
+    pub bar_text_effect: BarTextEffect,
     pub plugins: BTreeMap<String, PluginUserRecord>,
     /// Unified display order for built-in (`builtin:<Kind>`) and plugin (`plugin:<pid>:<mid>`) taskbar metrics.
     pub metric_order: Vec<String>,
@@ -254,6 +273,9 @@ impl Default for AppConfig {
             smooth_animation: true,
             cpu_temp_offset_c: 0,
             language: "zh-CN".to_string(),
+            bar_visual_mode: BarVisualMode::TextHeat,
+            bar_text_color: None,
+            bar_text_effect: BarTextEffect::None,
             plugins: BTreeMap::new(),
             metric_order: Vec::new(),
         }
