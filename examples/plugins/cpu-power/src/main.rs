@@ -125,6 +125,7 @@ impl PluginHandler for CpuPowerPlugin {
                 display_name: "CPU 功耗".into(),
                 value: val_str.clone(),
                 heat,
+                progress: None,
             }],
             cards: vec![PluginPopoverCard {
                 id: "cpu_power_card".into(),

@@ -100,6 +100,10 @@ pub struct PluginBarMetric {
     /// Normalized thermal/load intensity in `0.0..=1.0` for White -> Yellow -> Red ramp.
     #[serde(default)]
     pub heat: f32,
+    /// Optional 0.0..=1.0 ratio used by the host's taskbar progress-fill mode.
+    /// Leave `None` for non-percentage metrics (temperature, speed, wattage, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,6 +186,7 @@ impl PluginPollResponse {
                 m.display_name = truncate_chars(&m.display_name, 32);
                 m.value = truncate_chars(&m.value, 16);
                 m.heat = sanitize_unit(m.heat);
+                m.progress = m.progress.map(sanitize_unit);
             }
             self.metrics
                 .retain(|m| !m.id.is_empty() && !m.label.is_empty());
@@ -333,6 +338,7 @@ mod tests {
                 display_name: "Test".into(),
                 value: "12345678901234567890".into(),
                 heat: f32::NAN,
+                progress: Some(1.75),
             }],
             cards: vec![PluginPopoverCard {
                 id: "c1".into(),
@@ -377,6 +383,7 @@ mod tests {
         assert_eq!(allowed.metrics[0].label.chars().count(), 8);
         assert_eq!(allowed.metrics[0].value.chars().count(), 16);
         assert_eq!(allowed.metrics[0].heat, 0.0);
+        assert_eq!(allowed.metrics[0].progress, Some(1.0));
         assert_eq!(allowed.cards[0].progress, Some(1.0));
         assert_eq!(allowed.cards[0].heat, 0.0);
         assert_eq!(allowed.cards[0].sparkline_value, None);

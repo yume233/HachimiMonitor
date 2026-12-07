@@ -363,14 +363,19 @@ fn render_plugin_cell(
     palette: &Palette,
 ) -> impl IntoElement {
     let heat = pm.metric.heat.clamp(0.0, 1.0);
-    let pct_ratio = plugin_percentage_ratio(&pm.metric.value);
+    // Prefer explicit SDK `progress`, falling back to parsing trailing `%` for legacy plugins.
+    let pct_ratio = pm
+        .metric
+        .progress
+        .map(|p| p.clamp(0.0, 1.0))
+        .or_else(|| plugin_percentage_ratio(&pm.metric.value));
     let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
     render_bar_cell_inner(
         pm.metric.label.clone(),
         pm.metric.value.clone(),
         heat,
         pct_ratio,
-        26.0 * scale,
+        34.0 * scale,
         cfg,
         palette,
     )
