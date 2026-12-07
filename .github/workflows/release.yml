@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0; leave empty to use Cargo.toml version)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -63,9 +68,26 @@ jobs:
           }
           $hashes -join "`n" | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding utf8
 
+      - name: Resolve release tag
+        id: release_tag
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } elseif ("${{ inputs.tag }}" -ne "") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $m = Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if (-not $m) { throw "Failed to read version from Cargo.toml" }
+            $tag = "v$($m.Matches[0].Groups[1].Value)"
+          }
+          Write-Host "Release tag: $tag"
+          "tag_name=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release_tag.outputs.tag_name }}
           generate_release_notes: true
           files: |
             dist/HachimiMonitor.exe
