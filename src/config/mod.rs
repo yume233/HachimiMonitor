@@ -68,6 +68,10 @@ impl MetricKind {
         }
     }
 
+    pub fn order_key(&self) -> String {
+        format!("builtin:{self:?}")
+    }
+
     pub fn all() -> &'static [MetricKind] {
         &[
             MetricKind::CpuUsage,
@@ -151,6 +155,8 @@ pub struct AppConfig {
     pub cpu_temp_offset_c: i32,
     pub language: String,
     pub plugins: BTreeMap<String, PluginUserRecord>,
+    /// Unified display order for built-in (`builtin:<Kind>`) and plugin (`plugin:<pid>:<mid>`) taskbar metrics.
+    pub metric_order: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -249,6 +255,7 @@ impl Default for AppConfig {
             cpu_temp_offset_c: 0,
             language: "zh-CN".to_string(),
             plugins: BTreeMap::new(),
+            metric_order: Vec::new(),
         }
     }
 }
@@ -346,6 +353,82 @@ impl AppConfig {
         }
     }
 
+    pub fn plugin_metric_key(plugin_id: &str, metric_id: &str) -> String {
+        format!("plugin:{plugin_id}:{metric_id}")
+    }
+
+    pub fn is_plugin_metric_enabled(&self, plugin_id: &str, metric_id: &str) -> bool {
+        !self
+            .plugins
+            .get(plugin_id)
+            .is_some_and(|r| r.disabled_bar_metrics.iter().any(|x| x == metric_id))
+    }
+
+    pub fn toggle_plugin_metric(&mut self, plugin_id: &str, metric_id: &str) {
+        let rec = self.plugins.entry(plugin_id.to_string()).or_default();
+        if let Some(pos) = rec.disabled_bar_metrics.iter().position(|x| x == metric_id) {
+            rec.disabled_bar_metrics.remove(pos);
+        } else {
+            rec.disabled_bar_metrics.push(metric_id.to_string());
+        }
+    }
+
+    /// Resolves the unified display order across all built-in metrics and the given plugin metric keys.
+    pub fn resolved_metric_order(&self, plugin_keys: &[String]) -> Vec<String> {
+        let builtin_keys: Vec<String> = self.metrics.iter().map(|m| m.kind.order_key()).collect();
+        let mut out = Vec::with_capacity(builtin_keys.len() + plugin_keys.len());
+
+        for key in &self.metric_order {
+            let valid =
+                builtin_keys.iter().any(|k| k == key) || plugin_keys.iter().any(|k| k == key);
+            if valid && !out.iter().any(|k| k == key) {
+                out.push(key.clone());
+            }
+        }
+        for key in &builtin_keys {
+            if !out.iter().any(|k| k == key) {
+                out.push(key.clone());
+            }
+        }
+        for key in plugin_keys {
+            if !out.iter().any(|k| k == key) {
+                out.push(key.clone());
+            }
+        }
+        out
+    }
+
+    /// Moves an item within the unified metric order, persisting both `metric_order`
+    /// and the relative order of `self.metrics`.
+    pub fn move_metric_in_order(&mut self, current_order: &[String], idx: usize, up: bool) {
+        let mut order = current_order.to_vec();
+        if up && idx > 0 && idx < order.len() {
+            order.swap(idx, idx - 1);
+        } else if !up && idx + 1 < order.len() {
+            order.swap(idx, idx + 1);
+        } else {
+            return;
+        }
+
+        // Preserve any keys from previously configured (currently unloaded) plugins at the end.
+        for existing in &self.metric_order {
+            if !order.iter().any(|k| k == existing) {
+                order.push(existing.clone());
+            }
+        }
+        self.metric_order = order;
+
+        // Keep `self.metrics` in sync with the relative order of built-in keys.
+        self.metrics.sort_by_key(|m| {
+            let key = m.kind.order_key();
+            self.metric_order
+                .iter()
+                .position(|k| k == &key)
+                .unwrap_or(usize::MAX)
+        });
+    }
+
+    #[allow(dead_code)]
     pub fn move_metric(&mut self, idx: usize, up: bool) {
         if up && idx > 0 && idx < self.metrics.len() {
             self.metrics.swap(idx, idx - 1);
@@ -451,5 +534,26 @@ mod tests {
         cfg.move_metric(1, true);
         assert_eq!(cfg.metrics[0].kind, second);
         assert_eq!(cfg.metrics[1].kind, first);
+    }
+
+    #[test]
+    fn unified_metric_order_mixes_builtin_and_plugin() {
+        let mut cfg = AppConfig::default();
+        let pk = AppConfig::plugin_metric_key("cpu-power", "cpu_pkg_power");
+        let order0 = cfg.resolved_metric_order(std::slice::from_ref(&pk));
+        assert_eq!(order0.last(), Some(&pk));
+
+        // Move the plugin metric up by one slot (ahead of the last built-in metric).
+        let last_idx = order0.len() - 1;
+        cfg.move_metric_in_order(&order0, last_idx, true);
+        let order1 = cfg.resolved_metric_order(std::slice::from_ref(&pk));
+        assert_eq!(order1[last_idx - 1], pk);
+
+        // Toggle plugin metric disabled and back enabled.
+        assert!(cfg.is_plugin_metric_enabled("cpu-power", "cpu_pkg_power"));
+        cfg.toggle_plugin_metric("cpu-power", "cpu_pkg_power");
+        assert!(!cfg.is_plugin_metric_enabled("cpu-power", "cpu_pkg_power"));
+        cfg.toggle_plugin_metric("cpu-power", "cpu_pkg_power");
+        assert!(cfg.is_plugin_metric_enabled("cpu-power", "cpu_pkg_power"));
     }
 }

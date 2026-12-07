@@ -104,20 +104,50 @@ fn plugin_cell_estimated_width(m: &ResolvedBarMetric, scale: f32) -> f32 {
     (chars * 7.6 + 10.0).clamp(58.0, 140.0) * scale
 }
 
+enum BarCellSpec {
+    Builtin(MetricItemConfig),
+    Plugin(ResolvedBarMetric),
+}
+
+fn ordered_bar_cells(cfg: &AppConfig, plugin_metrics: &[ResolvedBarMetric]) -> Vec<BarCellSpec> {
+    let plugin_keys: Vec<String> = plugin_metrics
+        .iter()
+        .map(|pm| AppConfig::plugin_metric_key(&pm.plugin_id, &pm.metric.id))
+        .collect();
+    let order = cfg.resolved_metric_order(&plugin_keys);
+    let mut cells = Vec::with_capacity(cfg.metrics.len() + plugin_metrics.len());
+
+    for key in order {
+        if let Some(item) = cfg
+            .metrics
+            .iter()
+            .find(|m| m.enabled && m.kind.order_key() == key)
+        {
+            cells.push(BarCellSpec::Builtin(item.clone()));
+        } else if let Some(pm) = plugin_metrics
+            .iter()
+            .find(|pm| AppConfig::plugin_metric_key(&pm.plugin_id, &pm.metric.id) == key)
+        {
+            cells.push(BarCellSpec::Plugin(pm.clone()));
+        }
+    }
+    cells
+}
+
 /// Computes desired logical (width, height) in DIPs for the taskbar overlay.
 pub fn desired_bar_logical_size(
     cfg: &AppConfig,
     plugin_metrics: &[ResolvedBarMetric],
 ) -> (f32, f32) {
-    let enabled = cfg.enabled_metrics();
-    let mut cell_widths: Vec<f32> = Vec::with_capacity(enabled.len() + plugin_metrics.len());
+    let cells = ordered_bar_cells(cfg, plugin_metrics);
     let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
-    for m in &enabled {
-        cell_widths.push(cell_estimated_width(m.kind, scale));
-    }
-    for pm in plugin_metrics {
-        cell_widths.push(plugin_cell_estimated_width(pm, scale));
-    }
+    let cell_widths: Vec<f32> = cells
+        .iter()
+        .map(|c| match c {
+            BarCellSpec::Builtin(m) => cell_estimated_width(m.kind, scale),
+            BarCellSpec::Plugin(pm) => plugin_cell_estimated_width(pm, scale),
+        })
+        .collect();
 
     if cell_widths.is_empty() {
         return (130.0, 36.0);
@@ -150,11 +180,6 @@ pub fn desired_bar_logical_size(
             (total_w.clamp(84.0, 1200.0), h)
         }
     }
-}
-
-enum BarCellSpec {
-    Builtin(MetricItemConfig),
-    Plugin(ResolvedBarMetric),
 }
 
 fn render_plugin_cell(
@@ -266,15 +291,7 @@ impl Render for BarView {
         // never turning dark-on-dark when the user switches the app UI to Light mode.
         let palette = resolve_palette(crate::config::ThemeMode::System, cfg.bg_opacity);
         let plugin_metrics = self.plugin_host.ui_snapshot().active_bar_metrics;
-        let mut cells: Vec<BarCellSpec> = cfg
-            .enabled_metrics()
-            .into_iter()
-            .cloned()
-            .map(BarCellSpec::Builtin)
-            .collect();
-        for pm in plugin_metrics {
-            cells.push(BarCellSpec::Plugin(pm));
-        }
+        let cells = ordered_bar_cells(&cfg, &plugin_metrics);
         let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
 
         let on_action_left = self.on_action.clone();

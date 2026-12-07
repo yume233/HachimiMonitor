@@ -187,7 +187,8 @@ impl Render for SettingsView {
         let cfg = self.config.read().clone();
         let lang = cfg.language.as_str();
         let palette = resolve_palette(cfg.theme_mode, 1.0);
-        let enabled_count = cfg.enabled_metrics().len().to_string();
+        let enabled_plugin_count = self.plugin_host.ui_snapshot().active_bar_metrics.len();
+        let enabled_count = (cfg.enabled_metrics().len() + enabled_plugin_count).to_string();
 
         let nav_items = [
             SettingsSection::Metrics,
