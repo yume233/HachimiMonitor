@@ -97,9 +97,9 @@ fn cell_estimated_width(kind: MetricKind, scale: f32) -> f32 {
     // Generous estimate so wide proportional/CJK fonts never clip at the window edges
     let base = match kind {
         MetricKind::NetUp | MetricKind::NetDown | MetricKind::DiskRead | MetricKind::DiskWrite => {
-            60.0
+            66.0
         }
-        _ => 72.0,
+        _ => 74.0,
     };
     base * scale
 }
@@ -388,9 +388,10 @@ fn render_metric_cell(
     let scale = (cfg.font_size / 11.5).clamp(0.8, 1.4);
     let val_min_w = match item.kind {
         MetricKind::NetUp | MetricKind::NetDown | MetricKind::DiskRead | MetricKind::DiskWrite => {
-            34.0 * scale
+            40.0 * scale
         }
-        _ => 26.0 * scale,
+        // Reserve full 4-character width (e.g. "100%", "100°C", "350W", "4.3G") so hitting 100% never shifts neighbors
+        _ => 34.0 * scale,
     };
     render_bar_cell_inner(
         item.kind.short_label().to_string(),
