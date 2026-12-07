@@ -16,7 +16,15 @@
 │   └── pawnio/
 │       ├── PawnIO_setup.exe     # 官方签名 PawnIO 驱动安装包（内嵌）
 │       ├── RyzenSMU.bin         # AMD Zen 1–5 SMU 读取模块
-│       └── IntelMSR.bin         # Intel Core MSR 读取模块
+│       ├── AMDFamily17.bin      # AMD Family 17h/19h/1Ah RAPL 功耗 MSR 模块
+│       └── IntelMSR.bin         # Intel Core 温度与 RAPL MSR 读取模块
+├── crates/
+│   └── hachimi-plugin-sdk/      # 宿主与插件共享的 NDJSON 协议定义与 stdio 运行时 SDK
+├── docs/
+│   ├── DEVELOPMENT.md           # 架构与开发文档
+│   └── PLUGINS.md               # 插件安全模型、SDK 与协议规范
+├── examples/
+│   └── plugins/cpu-power/       # 基于 hachimi-plugin-sdk 的 CPU 功耗参考插件
 ├── locales/                     # 外部 TOML 多语言文件（编译期嵌入）
 │   ├── en-US.toml
 │   ├── zh-CN.toml
@@ -24,30 +32,40 @@
 │   └── README.md
 ├── src/
 │   ├── main.rs                  # 入口、窗口生命周期、async-channel 事件分发、任务栏锚定循环
-│   ├── config/mod.rs            # TOML 原子持久化、指标配置、计划任务开机自启
+│   ├── config/mod.rs            # TOML 原子持久化、统一指标排序（内置+插件）、视觉模式、计划任务自启
 │   ├── i18n/mod.rs              # 多语言加载器与 en-US 自动回退
 │   ├── metrics/
-│   │   ├── mod.rs               # 独立后台采集线程与 SharedMetrics 共享状态
+│   │   ├── mod.rs               # 独立后台采集线程、SharedMetrics 与插件周期调度
 │   │   ├── model.rs             # 快照、60s 环形历史、热力比值计算与格式化
 │   │   ├── cpu_mem.rs           # GetSystemTimes / GlobalMemoryStatusEx / PDH 频率 / 按需 Top5 进程
 │   │   ├── gpu.rs               # 动态加载 nvml.dll + Windows PDH 通用回退
 │   │   ├── network.rs           # GetIfTable2 差分、虚拟网卡过滤、协商带宽读取
 │   │   ├── disk.rs              # PDH PhysicalDisk 读写速率
-│   │   └── pawnio.rs            # 动态加载 PawnIOLib.dll、SMU/MSR 温度解码与驱动释放
+│   │   └── pawnio.rs            # 动态加载 PawnIOLib.dll、SMU/MSR 温度与 RAPL 功耗解码、驱动释放
 │   ├── platform/
 │   │   ├── taskbar.rs           # 任务栏追踪、GWLP_HWNDPARENT 绑定、DWM 去边框、全屏检测
-│   │   ├── tray.rs              # 原生 Win32 隐藏消息窗口托盘图标与右键菜单
+│   │   ├── tray.rs              # 原生 Win32 隐藏消息窗口托盘图标、右键菜单、桌面通知与剪贴板
 │   │   ├── fonts.rs             # GDI EnumFontFamiliesExW 枚举本机字体
 │   │   └── single_instance.rs   # Windows Named Mutex 单实例保护（支持提权重启平滑交接）
+│   ├── plugins/
+│   │   ├── mod.rs               # PluginHost 发现、权限审批、熔断、限流通知与 E2E 沙箱集成测试
+│   │   ├── manifest.rs          # plugin.toml 解析、ID/路径穿越校验与权限风险分级
+│   │   ├── protocol.rs          # 重导出 hachimi-plugin-sdk 并提供 HostMetricsView 转换
+│   │   └── sandbox.rs           # 降权受限令牌、Windows Job Object 资源隔离与超时管道读写
 │   └── ui/
-│       ├── theme.rs             # 中性色板与白→黄→红连续 RGB 热力插值
+│       ├── theme.rs             # 中性色板、热力插值、绿→黄→红进度填充色与自定义文字色解析
 │       ├── logo.rs              # 嵌入式 PNG 解码缓存
-│       ├── bar_view.rs          # 任务栏悬浮条（VSync 240ms ease-out-quart 动画）
-│       ├── popover_view.rs      # 点击悬浮详情窗（Bento 卡片 + 32 柱图表动画 + 失焦收起）
-│       └── settings_view.rs     # 自定义无边框标题栏 + 侧边栏设置窗
-├── .github/workflows/
-│   ├── ci.yml                   # Push / PR 自动运行 test 与 clippy
-│   └── release.yml              # Tag v* 自动构建并发布 GitHub Release
+│       ├── bar_view.rs          # 任务栏悬浮条（VSync 动画、背景进度条、文字投影/描边）
+│       ├── popover_view.rs      # 点击悬浮详情窗（内置+插件 Bento 卡片、32 柱动画与交互按钮）
+│       ├── plugin_config_view.rs# 插件独立声明式配置窗口
+│       └── settings/            # 模块化设置面板（mod / metrics / appearance / hardware / plugins / system）
+├── .github/
+│   ├── ISSUE_TEMPLATE/          # Bug / Feature 议题模板
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/
+│       ├── ci.yml               # Push / PR 自动运行 fmt、clippy -D warnings、workspace test 与 release check
+│       └── release.yml          # Tag v* 或手动 workflow_dispatch 自动构建并发布 GitHub Release
+├── CONTRIBUTING.md              # 贡献指南
 └── build.rs                     # Release 嵌入完整清单与图标；Debug/Test 仅嵌入图标以允许非提权跑测试
 ```
 
@@ -70,13 +88,19 @@ Windows 11 任务栏由 XAML Islands + DirectComposition 驱动，使用传统 `
 - UI 线程不轮询，仅在收到 `async-channel` 的 `MetricsUpdated` 时触发 `cx.notify()`。
 - 收到新样本后，`BarView` 与 `PopoverView` 通过 `window.request_animation_frame()` 在 **240ms** 内按显示器原生刷新率进行 `ease-out-quart` 插值（数值、热力颜色、进度条与 32 根柱状图同步过渡），动画结束立即停止请求帧，静止时 GPU 占用趋近于 0。
 
-### 3. PawnIO 原生 CPU 温度读取
+### 3. PawnIO 原生 CPU 温度与 RAPL 功耗读取
 
 `src/metrics/pawnio.rs` 在运行时动态加载 `PawnIOLib.dll`，根据 `__cpuid(0)` 判断 CPU 厂商：
-- **AMD (`AuthenticAMD`)**：加载内嵌 `RyzenSMU.bin`，调用 `ioctl_read_smu_register(0x00059800)`，按 `((raw >> 21) & 0x7FF) * 0.125`（若 bit 19 置位则减 `49.0`）解出 Tctl/Tdie 温度。
-- **Intel (`GenuineIntel`)**：加载内嵌 `IntelMSR.bin`，读取 `MSR 0x1A2`（TjMax）与 `0x1B1 / 0x19C` 计算封装温度。
+- **AMD (`AuthenticAMD`)**：加载内嵌 `RyzenSMU.bin`，调用 `ioctl_read_smu_register(0x00059800)` 解出 Tctl/Tdie 温度；同时加载 `AMDFamily17.bin` 读取 RAPL 能量寄存器（`0xC001_0299` / `0xC001_029B`）计算只读 CPU 封装功耗（供插件通过 `HostMetricsView` 订阅）。
+- **Intel (`GenuineIntel`)**：加载内嵌 `IntelMSR.bin`，读取 `MSR 0x1A2`（TjMax）、`0x1B1 / 0x19C` 计算封装温度，并通过 `0x0606 / 0x0611` 读取 RAPL 封装功耗。
 
-### 4. 清单与测试构建分离
+### 4. 进程外插件系统与共享 SDK
+
+- 仓库为 Cargo Workspace，协议结构体与 stdio 循环集中维护在 `crates/hachimi-plugin-sdk`，主程序与第三方插件共享同一份类型定义。
+- 插件始终以**降权受限令牌 + Windows Job Object** 在进程外运行，详细安全边界与协议见 [PLUGINS.md](PLUGINS.md)。
+- 任务栏监控项通过 `AppConfig.metric_order` 统一管理内置项（`builtin:<Kind>`）与插件项（`plugin:<id>:<metric_id>`）的混排顺序。
+
+### 5. 清单与测试构建分离
 
 `gpui` 的默认特性 `windows-manifest` 会注入一份默认清单。为了同时满足：
 - Release 产物内置 `requireAdministrator` + `Microsoft.Windows.Common-Controls 6.0.0.0`（`TaskDialogIndirect` 必需）+ `PerMonitorV2`；
@@ -106,4 +130,14 @@ Windows 11 任务栏由 XAML Islands + DirectComposition 驱动，使用传统 `
 ## 构建注意事项
 
 - **Release 找不到 `fxc.exe`**：`gpui` 在 Release 模式下会在构建期调用 Windows SDK 的 `fxc.exe` 预编译着色器。将 `Windows Kits\10\bin\<version>\x64` 加入 `PATH` 即可（CI 工作流已自动查找并注入）。
-- **配置文件路径**：`%APPDATA%\HachimiMonitor\HachimiMonitor\config\config.toml`。
+- **链接提示 `LNK1158: 无法运行 cvtres.exe`**：将 MSVC 工具链目录（例如 `...\VC\Tools\MSVC\<ver>\bin\HostX64\x64`）加入当前终端 `PATH` 后重新构建即可。
+- **本地完整门禁检查**：
+  ```powershell
+  cargo fmt --all -- --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --workspace
+  cargo check --workspace --release
+  ```
+- **配置文件与插件目录**：
+  - 主配置：`%APPDATA%\HachimiMonitor\HachimiMonitor\config\config.toml`
+  - 插件目录：`%APPDATA%\HachimiMonitor\HachimiMonitor\config\plugins\`

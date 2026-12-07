@@ -8,7 +8,7 @@ Thank you for your interest in contributing to **HachimiMonitor**!
 - **Toolchain**: Rust stable (`edition = "2024"`) with `rustfmt` and `clippy`
 - **Windows SDK**: Windows 10/11 SDK with `fxc.exe` on `PATH` (required by GPUI DirectX shaders)
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for detailed architecture notes and local build instructions.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for detailed architecture notes and local build instructions.
 
 ## Workspace Layout
 

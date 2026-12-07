@@ -10,4 +10,4 @@ HachimiMonitor uses flat TOML locale files embedded at compile time with automat
    ```rust
    LocaleDef { code: "ja-JP", name: "日本語", raw: include_str!("../../locales/ja-JP.toml") },
    ```
-4. Run `cargo test` to verify all locale files parse cleanly.
+4. Run `cargo test --workspace` to verify all locale files parse cleanly.

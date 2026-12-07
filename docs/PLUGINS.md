@@ -95,15 +95,58 @@ options = ["°C", "°F"]
 
 | 权限 | 风险等级 | 说明 |
 | :--- | :--- | :--- |
-| `bar_metrics` | 低 | 向任务栏注册自定义监控项 |
-| `popover_cards` | 低 | 向弹出气泡页添加自定义卡片 |
+| `bar_metrics` | 低 | 向任务栏注册自定义监控项（自动进入「设置 → 监控项」，支持与内置项自由混排） |
+| `popover_cards` | 低 | 向弹出气泡页添加自定义卡片（支持 32 柱历史曲线与 VSync 平滑动画） |
 | `custom_settings_window` | 低 | 在设置 → 插件页打开声明式配置窗口 |
-| `read_host_metrics` | 低 | 在每次 `poll` 时附带只读宿主指标快照 |
+| `read_host_metrics` | 低 | 在每次 `poll` 时附带只读宿主指标快照（含 CPU 占用/频率/温度/RAPL 功耗、内存、GPU、网络、磁盘） |
 | `filesystem_plugin_data` | 低 | 传入 `HACHIMI_PLUGIN_DATA_DIR` 隔离数据目录 |
 | `network` | 中 | 声明需要访问网络（UI 中以中风险标识提示用户） |
 | `notifications` | 中 | 发送受宿主限流的 Windows 桌面通知（10 秒冷却、每分钟最多 3 条，标题强制带 `[插件名]` 前缀） |
 | `clipboard_write` | 中 | 仅在用户主动点击卡片按钮时，允许动作响应通过 `copy_text` 写入剪贴板（上限 4 KB） |
 | `process_spawn` | 高 | 允许派生子进程（提升 Job Object 进程数上限，UI 标红提示） |
+
+---
+
+## 使用 Rust SDK（推荐）
+
+仓库内置共享 SDK Crate [`crates/hachimi-plugin-sdk`](../crates/hachimi-plugin-sdk/Cargo.toml)（当前协议版本 `PROTOCOL_VERSION = 1`），统一维护所有 NDJSON 协议结构体与 stdio 事件循环，避免手动维护 JSON 结构产生漂移。
+
+完整参考实现见 [`examples/plugins/cpu-power`](../examples/plugins/cpu-power/src/main.rs)：
+
+```rust
+use hachimi_plugin_sdk::{
+    HostMetricsView, PluginBarMetric, PluginHandler, PluginPollResponse, run_stdio_plugin,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+struct MyPlugin;
+
+impl PluginHandler for MyPlugin {
+    fn poll(
+        &mut self,
+        _config: &BTreeMap<String, Value>,
+        _host_metrics: Option<&HostMetricsView>,
+    ) -> PluginPollResponse {
+        PluginPollResponse {
+            metrics: vec![PluginBarMetric {
+                id: "battery".into(),
+                label: "BAT".into(),
+                display_name: "电池电量".into(),
+                value: "82%".into(),
+                heat: 0.2,
+                // 仅百分比/占比类监控项填写 0.0..=1.0；非百分比项（温度、功耗、网速等）填 None
+                progress: Some(0.82),
+            }],
+            ..Default::default()
+        }
+    }
+}
+
+fn main() {
+    run_stdio_plugin(MyPlugin);
+}
+```
 
 ---
 
@@ -114,7 +157,7 @@ options = ["°C", "°F"]
 每次采样发送一行 JSON 到插件 `stdin`：
 
 ```json
-{"type":"poll","config":{"threshold":75.0,"unit":"°C"},"host_metrics":{"cpu_usage_pct":12.4,"ram_usage_pct":45.0}}
+{"type":"poll","config":{"threshold":75.0,"unit":"°C"},"host_metrics":{"cpu_usage_pct":12.4,"cpu_power_w":38.6,"ram_usage_pct":45.0}}
 ```
 
 当用户在配置窗口修改配置时，宿主会发送通知（无需响应）：
@@ -135,7 +178,8 @@ options = ["°C", "°F"]
       "label": "EXT",
       "display_name": "外部负载",
       "value": "42%",
-      "heat": 0.35
+      "heat": 0.35,
+      "progress": 0.42
     }
   ],
   "cards": [
@@ -190,3 +234,8 @@ options = ["°C", "°F"]
 - `copy_text`：需已授权 `clipboard_write`，且只在用户点击动作时由宿主安全写入剪贴板。
 - `refresh_now`：设为 `true` 时宿主会立刻对该插件执行一次 `poll` 刷新数据。
 - `notify`：需已授权 `notifications`，受同一防刷屏限流保护（`level` 可选 `info` / `warn` / `error`）。
+
+### 任务栏进度条模式说明
+
+- 当用户在「外观与字体」切换为 **背景进度** 模式时，宿主仅对设置了 `progress: Some(0.0..=1.0)` 的百分比项（或旧版未填 `progress` 但 `value` 以 `%` 结尾的项）绘制直角半透明绿→黄→红进度条。
+- 颜色、透明度、文字颜色与投影/描边特效均由宿主统一控制，不开放插件覆写，以保持任务栏视觉风格一致。
