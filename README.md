@@ -95,6 +95,14 @@ HachimiMonitor 内置进程外沙箱插件系统，插件可扩展任务栏监�
 - **Job Object 资源硬限**：限制单插件内存上限（默认 128 MB / 最大 256 MB）与活动进程数，宿主退出或禁用插件时自动清理进程树。
 - **共享 Rust SDK**：[`crates/hachimi-plugin-sdk`](crates/hachimi-plugin-sdk) 统一维护 NDJSON 协议类型与 stdio 事件循环，参考实现见 [`examples/plugins/cpu-power`](examples/plugins/cpu-power)。
 
+### 官方插件仓库
+
+独立维护的插件合集仓库：**[yume233/HachimiMonitor-Plugins](https://github.com/yume233/HachimiMonitor-Plugins)**（提供预编译二进制与自动发版 [Releases](https://github.com/yume233/HachimiMonitor-Plugins/releases/latest)）
+
+| 插件名称 | 插件 ID | 功能说明 | 任务栏项 | 源码 / 下载 |
+| :--- | :--- | :--- | :--- | :--- |
+| **AGY 额度监控** | `agy-quota` | 读取 Antigravity (`agy`) 五小时滚动额度与周额度，支持百分比热度/进度条显示、重置倒计时与高使用率桌面通知 | `A5H` · `AWK` | [源码](https://github.com/yume233/HachimiMonitor-Plugins/tree/main/plugins/agy-quota) · [Releases](https://github.com/yume233/HachimiMonitor-Plugins/releases/latest) |
+
 完整安全边界、权限清单与协议说明见 [docs/PLUGINS.md](docs/PLUGINS.md)。
 
 ---
