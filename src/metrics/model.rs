@@ -161,8 +161,8 @@ impl MetricsSnapshot {
             MetricKind::CpuUsage => format_percent(self.cpu_usage_pct),
             MetricKind::CpuFreq => self
                 .cpu_freq_ghz
-                .map(|g| format!("{g:>3.1}G"))
-                .unwrap_or_else(|| " -- ".to_string()),
+                .map(|g| format!("{g:.1}G"))
+                .unwrap_or_else(|| "--".to_string()),
             MetricKind::CpuTemp => self
                 .cpu_temp_c
                 .map(format_temp)
@@ -171,19 +171,19 @@ impl MetricsSnapshot {
             MetricKind::GpuUsage => self
                 .gpu_usage_pct
                 .map(format_percent)
-                .unwrap_or_else(|| " -- ".to_string()),
+                .unwrap_or_else(|| "--".to_string()),
             MetricKind::GpuMem => self
                 .gpu_mem_pct
                 .map(format_percent)
-                .unwrap_or_else(|| " -- ".to_string()),
+                .unwrap_or_else(|| "--".to_string()),
             MetricKind::GpuTemp => self
                 .gpu_temp_c
                 .map(format_temp)
-                .unwrap_or_else(|| " -- ".to_string()),
+                .unwrap_or_else(|| "--".to_string()),
             MetricKind::GpuPower => self
                 .gpu_power_w
-                .map(|w| format!("{:>3.0}W", w.round()))
-                .unwrap_or_else(|| " -- ".to_string()),
+                .map(|w| format!("{:.0}W", w.round()))
+                .unwrap_or_else(|| "--".to_string()),
             MetricKind::NetUp => format_speed(self.net_up_bps, net_unit),
             MetricKind::NetDown => format_speed(self.net_down_bps, net_unit),
             MetricKind::DiskRead => format_speed(self.disk_read_bps, NetworkUnit::BytesPerSec),

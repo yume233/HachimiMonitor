@@ -60,7 +60,7 @@ impl MetricKind {
             MetricKind::GpuUsage => "GPU",
             MetricKind::GpuMem => "VRM",
             MetricKind::GpuTemp => "GT",
-            MetricKind::GpuPower => "PWR",
+            MetricKind::GpuPower => "GPW",
             MetricKind::NetUp => "↑",
             MetricKind::NetDown => "↓",
             MetricKind::DiskRead => "R",
