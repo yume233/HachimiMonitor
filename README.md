@@ -102,6 +102,7 @@ HachimiMonitor 内置进程外沙箱插件系统，插件可扩展任务栏监�
 | 插件名称 | 插件 ID | 功能说明 | 任务栏项 | 源码 / 下载 |
 | :--- | :--- | :--- | :--- | :--- |
 | **AGY 额度监控** | `agy-quota` | 读取 Antigravity (`agy`) 五小时滚动额度与周额度，支持百分比热度/进度条显示、重置倒计时与高使用率桌面通知 | `A5H` · `AWK` | [源码](https://github.com/yume233/HachimiMonitor-Plugins/tree/main/plugins/agy-quota) · [Releases](https://github.com/yume233/HachimiMonitor-Plugins/releases/latest) |
+| **CPU 功耗监控** | `cpu-power` | 通过宿主 PawnIO RAPL 遥测实时监控 CPU 封装功耗（W），支持峰值/均值统计、剪贴板复制与高功耗桌面通知 | `CPW` | [源码](https://github.com/yume233/HachimiMonitor-Plugins/tree/main/plugins/cpu-power) · [Releases](https://github.com/yume233/HachimiMonitor-Plugins/releases/latest) |
 
 完整安全边界、权限清单与协议说明见 [docs/PLUGINS.md](docs/PLUGINS.md)。
 
